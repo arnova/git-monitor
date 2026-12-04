@@ -15,7 +15,7 @@ if os.name == "nt":
   import winreg
 
 import yaml  # pip install pyyaml
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal  # pip install pyside6
+from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal  # pip install pyside6
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
                                QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
@@ -190,9 +190,10 @@ def remove_launcher():
 
 
 def autostart_command():
-  """Command run at login: this script with --tray (start in the tray); on Windows via GitMonitor.exe,
-  else pythonw (no console)."""
+  """Command run at login: this script with --hidden (no window, only the tray icon), and --taskbar when running
+  with it now; on Windows via GitMonitor.exe, else pythonw (no console)."""
   exe, script = sys.executable, os.path.abspath(__file__)
+  args = "--hidden --taskbar" if "--taskbar" in sys.argv[1:] else "--hidden"
   if WINDOWS:
     try:
       exe = make_launcher()
@@ -200,8 +201,8 @@ def autostart_command():
       pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
       if os.path.exists(pythonw):
         exe = pythonw
-    return f'"{exe}" "{script}" --tray'
-  return f"{desktop_quote(exe)} {desktop_quote(script)} --tray"
+    return f'"{exe}" "{script}" {args}'
+  return f"{desktop_quote(exe)} {desktop_quote(script)} {args}"
 
 
 def autostart_enabled():
@@ -460,7 +461,15 @@ class Relay(QObject):
 
 
 class Window(QMainWindow):
-  hide_on_close = False  # set when there is a tray icon to come back from: closing then asks
+  hide_on_close = False     # set when there is a tray icon to come back from: closing then asks
+  hide_on_minimize = False  # set when the window has no taskbar button: minimizing hides it to the tray
+
+  def changeEvent(self, e):
+    super().changeEvent(e)
+    # Minimizing goes to the tray: without a taskbar button, a minimized window would end up as a small
+    # bar above the taskbar. Hidden once the state change is done; show_window() restores it.
+    if self.hide_on_minimize and e.type() == QEvent.Type.WindowStateChange and self.isMinimized():
+      QTimer.singleShot(0, self.hide)
 
   def closeEvent(self, e):
     if self.hide_on_close:
@@ -527,7 +536,15 @@ def main():
   sort_desc = bool(sort_cfg.get("descending")) and sort_col is not None      # needing attention first, then by name
   has_tray = QSystemTrayIcon.isSystemTrayAvailable()
 
-  win = Window()
+  # With a tray, no taskbar button: Windows gives one to every window without an owner, so the window
+  # gets a hidden one. Without a tray the taskbar button is the only way back, so it stays.
+  # --taskbar: keep the taskbar button while the window is open (minimizing then keeps it too).
+  owner = None
+  if has_tray and "--taskbar" not in sys.argv[1:]:
+    owner = QWidget()
+    owner.winId()  # create its native window (never shown), which Windows then uses as the owner
+  win = Window(owner, Qt.WindowType.Window)
+  win.hide_on_minimize = owner is not None
   win.setWindowTitle(f"{APP} {VERSION} - repos in {root_dir}" + ("" if has_tray else "  (no system tray available)"))
   tree = QTreeWidget()
   tree.setColumnCount(7)
@@ -895,7 +912,7 @@ def main():
   header.sectionClicked.connect(on_header_click)
   tree.customContextMenuRequested.connect(on_context_menu)
 
-  # Tray and taskbar icon, colored like the rows: a square in the color of the most serious problem among the
+  # Tray and window icon, colored like the rows: a square in the color of the most serious problem among the
   # selected repos (red = error/diverged, orange = ahead/behind, yellow = only uncommitted changes) with the
   # number of selected repos that have a problem; green circle = all synced and clean, grey = unknown.
   icon_colors = {3: ("#d93636", "#ffffff"), 2: ("#e07b00", "#ffffff"), 1: ("#f0c000", "#000000")}
@@ -989,7 +1006,7 @@ def main():
   show()
   save()
   run(status, repos)  # local only; fetching happens on request and on the fetch timer
-  if not (tray and "--tray" in sys.argv[1:]):  # --tray (used by autostart): start minimized to the tray
+  if not (tray and "--hidden" in sys.argv[1:]):  # --hidden (used by autostart): no window, only the tray icon
     win.show()
   if tray:
     tray.show()

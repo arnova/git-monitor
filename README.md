@@ -50,13 +50,15 @@ python3 git-monitor.py &
 or with a virtual environment: `~/.venvs/git-monitor/bin/python git-monitor.py &`.
 
 On first start GitMonitor asks for the folder that contains your repositories. It then searches
-that folder (3 levels deep by default) for git repos. Add `--tray` to start it minimized to the tray.
+that folder (3 levels deep by default) for git repos. Add `--hidden` to start it without opening
+the window (only the tray icon), and `--taskbar` to give the window a taskbar button while it's
+open (see [Tray icon](#tray-icon)).
 
 ### Starting at login
 
 **Windows:** tick **Start with Windows** in the tray icon's right-click menu. That adds GitMonitor to
 your user's autostart list (registry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, no admin
-rights needed); unticking removes it. At login it starts with `--tray`, so it goes straight to the
+rights needed); unticking removes it. At login it starts with `--hidden`, so it goes straight to the
 tray without a console window. It is started through `%LOCALAPPDATA%\GitMonitor\GitMonitor.exe`
 (when running from a virtual environment: `GitMonitor.exe` in its `Scripts` folder), a copy of the
 small launcher that comes with Python, so that Windows lists it as *GitMonitor* in Task Manager's
@@ -64,7 +66,10 @@ startup apps instead of as *Python*. Unticking removes that file as well.
 
 **Linux:** the menu item is called **Start at login**. It writes (or removes)
 `~/.config/autostart/git-monitor.desktop`, the freedesktop autostart entry that GNOME, KDE, XFCE,
-Cinnamon and most other desktops honor. That also starts GitMonitor with `--tray`.
+Cinnamon and most other desktops honor. That also starts GitMonitor with `--hidden`.
+
+When GitMonitor runs with `--taskbar` at the moment autostart is ticked or GitMonitor starts,
+autostart gets `--taskbar` as well; starting it without `--taskbar` removes it again.
 
 In both cases autostart uses the Python interpreter GitMonitor is running with at the moment you
 tick the option, so start it once with the interpreter (or virtual environment) you want.
@@ -81,11 +86,11 @@ You can also run (and debug) GitMonitor from an IDE:
 
 - **VS Code** (with the Python extension): open the `git-monitor` folder, pick the Python interpreter
   that has PySide6 and PyYAML installed (*Python: Select Interpreter* in the command palette), open
-  `git-monitor.py` and press **Ctrl+F5** to run it, or **F5** to debug it. To pass `--tray`, add
-  `"args": ["--tray"]` to the configuration in `.vscode/launch.json`.
+  `git-monitor.py` and press **Ctrl+F5** to run it, or **F5** to debug it. To pass `--hidden`, add
+  `"args": ["--hidden"]` to the configuration in `.vscode/launch.json`.
 - **PyCharm**: open the `git-monitor` folder, set the project interpreter (*Settings → Project →
   Python Interpreter*) to one with PySide6 and PyYAML, then right-click `git-monitor.py` and choose
-  **Run** or **Debug**. Extra arguments such as `--tray` go in *Run → Edit Configurations → Script
+  **Run** or **Debug**. Extra arguments such as `--hidden` go in *Run → Edit Configurations → Script
   parameters*.
 
 GitMonitor then runs as a child of the IDE: stopping the run in the IDE (or closing the IDE) quits it,
@@ -177,7 +182,7 @@ fails, you get a tray notification. Background checks never pull, push or switch
 
 ## Tray icon
 
-The tray icon (and the window's taskbar icon) uses the row colors for the ticked repos:
+The tray icon (and the window icon) uses the row colors for the ticked repos:
 
 - **Square with "git" and a number**: that many ticked repos need attention. The color is the most
   serious one among them: **red** (git error or diverged), **orange** (ahead or behind) or
@@ -189,7 +194,12 @@ Hover the icon for a summary per color; click it to show the window. Its right-c
 Start with Windows (Linux: Start at login) and Quit. On Linux, see
 [Tray icon on Linux](#tray-icon-on-linux) if the icon doesn't appear.
 
-Closing the window asks whether to minimize to the tray or quit.
+GitMonitor has no taskbar button: the window is opened from the tray icon. Minimizing the window
+hides it to the tray; closing it asks whether to minimize to the tray or quit. (Without a system
+tray the window keeps its taskbar button, and closing it quits.)
+
+Start it with `--taskbar` to give the window a taskbar button while it's open, as well as the tray
+icon. Minimizing then keeps it on the taskbar; only closing it (Minimize to tray) hides it.
 
 ## Errors
 

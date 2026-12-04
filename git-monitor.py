@@ -1,4 +1,5 @@
-"""GitMonitor: show sync status of all git repos under a folder. Settings: %APPDATA%\\git-monitor.yaml"""
+"""GitMonitor: show sync status of all git repos under a folder.
+Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
 VERSION = "1.00"
 import os
@@ -17,8 +18,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHB
                                QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
-APPDATA = os.environ.get("APPDATA", os.path.expanduser("~"))
-CONFIG = os.path.join(APPDATA, "git-monitor.yaml")
+# Settings folder: %APPDATA% on Windows, $XDG_CONFIG_HOME (normally ~/.config) elsewhere
+CONFIG_DIR = (os.environ.get("APPDATA") if os.name == "nt" else None) or \
+             os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+CONFIG = os.path.join(CONFIG_DIR, "git-monitor.yaml")
 HEADER = """\
 # GitMonitor settings
 #   root:  folder containing your git repos (~ is allowed)
@@ -83,8 +86,7 @@ def setup_git():
 WINDOWS = os.name == "nt"
 AUTOSTART_SUPPORTED = WINDOWS or sys.platform.startswith("linux")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-AUTOSTART_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                              "autostart", "git-monitor.desktop")
+AUTOSTART_FILE = os.path.join(CONFIG_DIR, "autostart", "git-monitor.desktop")
 
 
 def desktop_quote(arg):
@@ -460,6 +462,7 @@ def main():
     if sort_col is not None:
       data["sort"] = {"column": SORT_COLS[sort_col], "descending": sort_desc}
     data.update({"scanned_root": root_dir, "repos": repos, "selected": sorted(selected)})
+    os.makedirs(CONFIG_DIR, exist_ok=True)
     with open(CONFIG, "w", encoding="utf-8") as f:
       f.write(HEADER)
       yaml.safe_dump(data, f, sort_keys=False, default_flow_style=False, allow_unicode=True)

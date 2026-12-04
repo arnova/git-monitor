@@ -1,37 +1,93 @@
 # GitMonitor
 
-A small Windows tray app that shows the sync status of all git repositories under one folder,
-so you can see at a glance which repos are ahead of or behind their upstream, have local changes,
-or have errors, and fetch, pull or switch branches in one go.
+A small tray app for Windows and Linux that shows the sync status of all git repositories under one
+folder, so you can see at a glance which repos are ahead of or behind their upstream, have local
+changes, or have errors, and fetch, pull or switch branches in one go.
 
 ## Requirements
 
 - Python 3.10 or newer
 - git on the `PATH`
-- Python packages:
+- Python packages PySide6 and PyYAML
 
-  ```
-  pip install pyside6 pyyaml
-  ```
+**Windows:**
+
+```
+pip install pyside6 pyyaml
+```
+
+**Linux:** most current distributions (Debian, Ubuntu, Fedora, ...) don't allow `pip install` into the
+system Python ("externally-managed-environment"). Either install the distribution's packages, for
+example on Debian/Ubuntu:
+
+```
+sudo apt install python3-pyside6.qtwidgets python3-yaml
+```
+
+(package names differ per distribution), or use a virtual environment:
+
+```
+python3 -m venv ~/.venvs/git-monitor
+~/.venvs/git-monitor/bin/pip install pyside6 pyyaml
+```
 
 ## Running
+
+**Windows:**
 
 ```
 pythonw git-monitor.py
 ```
 
-`pythonw` starts it without a console window. On first start GitMonitor asks for the folder that
-contains your repositories. It then searches that folder (3 levels deep by default) for git repos.
+`pythonw` starts it without a console window.
 
-To start it with Windows, tick **Start with Windows** in the tray icon's right-click menu. That
-adds GitMonitor to your user's autostart list (registry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
-no admin rights needed); unticking removes it. At login it starts with `pythonw` and `--tray`, so it
-goes straight to the tray without a console window. You can also start it that way yourself:
-`pythonw git-monitor.py --tray`.
+**Linux:**
 
-On Linux the menu item is called **Start at login**. It writes (or removes)
+```
+python3 git-monitor.py &
+```
+
+or with a virtual environment: `~/.venvs/git-monitor/bin/python git-monitor.py &`.
+
+On first start GitMonitor asks for the folder that contains your repositories. It then searches
+that folder (3 levels deep by default) for git repos. Add `--tray` to start it minimized to the tray.
+
+### Starting at login
+
+**Windows:** tick **Start with Windows** in the tray icon's right-click menu. That adds GitMonitor to
+your user's autostart list (registry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, no admin
+rights needed); unticking removes it. At login it starts with `pythonw` and `--tray`, so it goes
+straight to the tray without a console window.
+
+**Linux:** the menu item is called **Start at login**. It writes (or removes)
 `~/.config/autostart/git-monitor.desktop`, the freedesktop autostart entry that GNOME, KDE, XFCE,
 Cinnamon and most other desktops honor. That also starts GitMonitor with `--tray`.
+
+In both cases autostart uses the Python interpreter GitMonitor is running with at the moment you
+tick the option, so start it once with the interpreter (or virtual environment) you want.
+
+### Tray icon on Linux
+
+KDE, XFCE, Cinnamon, MATE and Ubuntu's own desktop show tray icons out of the box. Stock GNOME (for
+example on Fedora or Debian) needs an extension for that, such as *AppIndicator and KStatusNotifierItem
+Support*. Without a tray GitMonitor still works, but closing the window quits it.
+
+### From VS Code or PyCharm
+
+You can also run (and debug) GitMonitor from an IDE:
+
+- **VS Code** (with the Python extension): open the `git-monitor` folder, pick the Python interpreter
+  that has PySide6 and PyYAML installed (*Python: Select Interpreter* in the command palette), open
+  `git-monitor.py` and press **Ctrl+F5** to run it, or **F5** to debug it. To pass `--tray`, add
+  `"args": ["--tray"]` to the configuration in `.vscode/launch.json`.
+- **PyCharm**: open the `git-monitor` folder, set the project interpreter (*Settings → Project →
+  Python Interpreter*) to one with PySide6 and PyYAML, then right-click `git-monitor.py` and choose
+  **Run** or **Debug**. Extra arguments such as `--tray` go in *Run → Edit Configurations → Script
+  parameters*.
+
+GitMonitor then runs as a child of the IDE: stopping the run in the IDE (or closing the IDE) quits it,
+including its tray icon. If you tick **Start with Windows** / **Start at login** while it runs from
+the IDE, autostart uses the IDE's selected interpreter.
 
 ## The window
 
@@ -112,7 +168,9 @@ fails, you get a tray notification. Background checks never pull, push or switch
 - **Grey circle with "git"**: status still being read, or no repos ticked
 
 Uncommitted changes don't count as unsynced for the tray icon. Hover the icon for a summary;
-click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected, Start with Windows (Linux: Start at login) and Quit.
+click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected,
+Start with Windows (Linux: Start at login) and Quit. On Linux, see
+[Tray icon on Linux](#tray-icon-on-linux) if the icon doesn't appear.
 
 Closing the window asks whether to minimize to the tray or quit.
 
@@ -131,10 +189,11 @@ your own SSH command (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), it is 
 
 ## Settings
 
-Settings are stored in `%APPDATA%\git-monitor.yaml`:
+Settings are stored in `%APPDATA%\git-monitor.yaml` on Windows and in `~/.config/git-monitor.yaml`
+on Linux (or `$XDG_CONFIG_HOME/git-monitor.yaml` when that is set):
 
 ```yaml
-root: D:\GIT        # folder containing your repos (~ allowed)
+root: D:\GIT        # folder containing your repos (~ allowed, e.g. ~/git)
 depth: 3            # folder levels below root to search
 refresh_minutes: 5  # local status check interval (0 = off)
 fetch_minutes: 30   # background fetch interval for ticked repos (0 = off)

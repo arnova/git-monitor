@@ -246,10 +246,14 @@ def attempt(repo, *args):
     return str(e)
 
 
+def is_repo(path):
+  return os.path.exists(os.path.join(path, ".git"))
+
+
 def find_repos(root, depth):
   repos, base = [], root.rstrip("\\/").count(os.sep)
   for d, dirs, _ in os.walk(root):
-    if os.path.exists(os.path.join(d, ".git")):
+    if is_repo(d):
       repos.append(d)
       dirs.clear()
     elif d.count(os.sep) - base >= depth:
@@ -452,7 +456,8 @@ def main():
   selected = set(cfg.get("selected", []))
   scanned = cfg.get("scanned_root") or cfg.get("root")
   if cfg.get("repos") is not None and scanned and norm(scanned) == root_dir:
-    repos = cfg["repos"]  # cached list, no folder scan
+    repos = [p for p in cfg["repos"] if is_repo(p)]  # cached list, no folder scan; repos removed since are dropped
+    selected -= set(cfg["repos"]) - set(repos)
   else:
     repos = find_repos(root_dir, depth)
   if "selected" not in cfg:
@@ -725,7 +730,21 @@ def main():
       tray.showMessage(title, "\n".join(news[:8]) + ("\n..." if len(news) > 8 else ""),
                        QSystemTrayIcon.MessageIcon.Information)
 
+  def drop_removed():
+    """Forget repos whose folder was deleted while the app runs."""
+    gone = [p for p in repos if not is_repo(p)]
+    if gone:
+      for p in gone:
+        repos.remove(p)
+        rows.pop(p, None)
+        selected.discard(p)
+      save()
+      show()
+
   def refresh_status(quiet=False):
+    if busy:  # run() skips it anyway; don't change the list under a running job
+      return
+    drop_removed()
     run(status, repos, lambda res: apply_rows(res, keep_errors=True, quiet=quiet), quiet)
 
   def apply_scan(res):

@@ -389,7 +389,8 @@ def main():
   central.setLayout(lay)
   win.setCentralWidget(central)
   win.resize(980, 520)
-  unsynced_bg, synced_bg, row_fg = QColor("#ff9e9e"), QColor("#9be89b"), QColor("#000000")
+  error_bg, unsynced_bg, dirty_bg, synced_bg = (QColor(c) for c in ("#ff9e9e", "#ffc27a", "#fff08a", "#9be89b"))
+  row_fg = QColor("#000000")
   tray = None
 
   rel = lambda p: os.path.relpath(p, root_dir)
@@ -436,8 +437,11 @@ def main():
       if r[6]:
         for c in range(7):
           it.setToolTip(c, r[6])
-      # red = ahead/behind, dirty or error, green = in sync with upstream, uncolored = no upstream or still reading
-      bg = unsynced_bg if needs(r) else synced_bg if r[3] == r[4] == "0" else None
+      # Most serious first: red = error or diverged (ahead and behind), orange = ahead or behind (Sync fixes it),
+      # yellow = only uncommitted changes, green = in sync and clean, uncolored = no upstream or still reading
+      ahead, behind = pos(r[3]), pos(r[4])
+      bg = (error_bg if r[6] or (ahead and behind) else unsynced_bg if ahead or behind else
+            dirty_bg if r[5] else synced_bg if r[3] == r[4] == "0" else None)
       if bg:
         for c in range(7):
           it.setBackground(c, bg)

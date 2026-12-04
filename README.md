@@ -46,9 +46,13 @@ Cinnamon and most other desktops honor. That also starts GitMonitor with `--tray
 
 Row colors:
 
-- **Red**: ahead, behind, uncommitted changes to tracked files, or a git error. These repos need attention.
-- **Green**: in sync with upstream and no changes to tracked files.
-- **No color**: no upstream branch, or the status is still being read.
+When more than one applies, the most serious color wins:
+
+- **Red**: a git error, or the branch has diverged (both ahead and behind)
+- **Orange**: ahead and/or behind; Sync brings it in line
+- **Yellow**: only uncommitted changes to tracked files
+- **Green**: in sync with upstream and clean
+- **No color**: no upstream branch, or the status is still being read
 
 ### Sorting
 

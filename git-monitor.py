@@ -1,7 +1,7 @@
 """GitMonitor: show sync status of all git repos under a folder.
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
-VERSION = "1.00"
+VERSION = "1.01"
 import os
 import shutil
 import struct
@@ -392,6 +392,38 @@ def branches(repo):
   return names
 
 
+def diff_tool_args(repo):
+  """git arguments that pick the diff tool: [] when git has its own diff.tool (or merge.tool) setting, else
+  WinMerge or Meld when found, with its path; None when there is no diff tool."""
+  for key in ("diff.tool", "merge.tool"):
+    try:
+      if git(repo, "config", "--get", key).strip():
+        return []
+    except GitError:  # setting not present
+      pass
+  pf, pf86, local = (os.environ.get(v, "") for v in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"))
+  candidates = (("winmerge", [shutil.which("WinMergeU"), os.path.join(pf, "WinMerge", "WinMergeU.exe"),
+                              os.path.join(pf86, "WinMerge", "WinMergeU.exe"),
+                              os.path.join(local, "Programs", "WinMerge", "WinMergeU.exe")]),
+                ("meld", [shutil.which("meld"), os.path.join(pf, "Meld", "Meld.exe"),
+                          os.path.join(pf86, "Meld", "Meld.exe")]))
+  for tool, paths in candidates:
+    for path in paths:
+      if path and os.path.isfile(path):
+        return ["-c", f"difftool.{tool}.path={path}", "-c", f"diff.tool={tool}"]
+  return None
+
+
+def open_diff(repo, tool_args):
+  """Show the uncommitted changes (staged and unstaged, against HEAD) of repo as a folder compare in the diff tool.
+  Waits until the tool is closed; files changed and saved on the working-tree side are copied back by git.
+  Returns an error message, or "" when it worked."""
+  r = subprocess.run(["git", "-C", repo, *tool_args, "difftool", "--dir-diff", "--no-prompt", "HEAD"],
+                     capture_output=True, text=True, env=ENV, creationflags=FLAGS)
+  err = "\n".join(l for l in r.stderr.strip().splitlines() if not l.startswith("hint:"))
+  return f"git difftool: {err}" if r.returncode and err else ""  # some tools exit non-zero when files differ
+
+
 def glyph(color, count=None, fg="#ffffff"):
   """Circle with "git", or with a count: rounded square with a small "git" above that number; fg = text color."""
   pm = QPixmap(64, 64)
@@ -424,6 +456,7 @@ def glyph(color, count=None, fg="#ffffff"):
 
 class Relay(QObject):
   done = Signal(object, object)  # (results, callback); emitted from a worker, delivered on the GUI thread
+  diff_failed = Signal(str)      # error of a diff tool run (these run outside the busy mechanism)
 
 
 class Window(QMainWindow):
@@ -670,6 +703,29 @@ def main():
       return
     run(reset_upstream, targets)
 
+  def show_diffs(targets):
+    """Open the diff tool for each target with uncommitted changes, one window each. Runs outside run(): the
+    tool stays open as long as you like, and the app (and its timers) keep working meanwhile."""
+    dirty = [p for p in targets if rows[p][5]]
+    if not dirty:
+      info.setText("No uncommitted changes to compare")
+      return
+    tool_args = diff_tool_args(dirty[0])
+    if tool_args is None:
+      QMessageBox.warning(win, APP, "No diff tool found.\n\nInstall WinMerge or Meld, or tell git which tool to "
+                          "use, for example:\n  git config --global diff.tool winmerge\n"
+                          "  git config --global difftool.winmerge.path \"C:\\path\\to\\WinMergeU.exe\"")
+      return
+    def work(p):
+      err = open_diff(p, tool_args)
+      if err:
+        relay.diff_failed.emit(f"{rel(p)}:\n{err}")
+    for p in dirty:
+      threading.Thread(target=work, args=(p,), daemon=True).start()
+    skipped = len(targets) - len(dirty)
+    info.setText(f"Opening the diff tool for {len(dirty)} repo{'' if len(dirty) == 1 else 's'}" +
+                 (f" ({skipped} without uncommitted changes skipped)" if skipped else ""))
+
   def ask_discard(targets):
     lines = [f"{rel(p)}: " + ("status not read yet" if rows[p][2] == "..." else
                              "uncommitted changes" if rows[p][5] else "nothing to discard") for p in targets[:15]]
@@ -713,6 +769,7 @@ def main():
       if not common:
         branch_menu.addAction("(no branch common to all selected repos)").setEnabled(False)
     branch_menu.aboutToShow.connect(fill_branches)
+    menu.addAction("Open in diff tool" + suffix, lambda: show_diffs(targets))
     menu.addSeparator()
     menu.addAction("Reset to upstream..." + suffix, lambda: ask_reset(targets)).setEnabled(not busy)
     menu.addAction("Discard uncommitted changes..." + suffix, lambda: ask_discard(targets)).setEnabled(not busy)
@@ -729,6 +786,7 @@ def main():
     apply(res)
 
   relay.done.connect(finished)
+  relay.diff_failed.connect(lambda e: QMessageBox.warning(win, "Diff tool", e))
 
   def run(fn, targets, apply=None, quiet=False):
     """Run fn on targets in the background; quiet = timer run: no messages, skipped when there's nothing to do."""

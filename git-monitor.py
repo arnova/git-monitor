@@ -9,6 +9,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 if os.name == "nt":
+  import ctypes
   import winreg
 
 import yaml  # pip install pyyaml
@@ -324,6 +325,13 @@ class Window(QMainWindow):
 
 
 def main():
+  if WINDOWS:
+    # Own app ID: otherwise Windows groups the window under pythonw.exe and shows the Python icon in the
+    # taskbar instead of the window icon. Must be set before any window is created.
+    try:
+      ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{APP}.{APP}")
+    except (AttributeError, OSError):
+      pass
   app = QApplication(sys.argv)
   app.setApplicationName(APP)
   err = setup_git()

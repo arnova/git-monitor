@@ -3,6 +3,8 @@ Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Lin
 APP = "GitMonitor"
 VERSION = "1.00"
 import os
+import shutil
+import struct
 import subprocess
 import sys
 import threading
@@ -97,13 +99,107 @@ def desktop_quote(arg):
   return f'"{arg}"'
 
 
+# Windows names a startup entry after the FileDescription of the program it runs, which for pythonw.exe
+# is "Python". So autostart runs GitMonitor.exe instead: a copy of the venv launcher that comes with
+# Python (it starts pythonw.exe from the "home" folder in the pyvenv.cfg next to it or one folder up),
+# with its version info rewritten to name GitMonitor.
+LAUNCHER_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or CONFIG_DIR, APP)
+
+
+def launcher_path():
+  """(GitMonitor.exe path, pyvenv.cfg text to put next to it, or None when an existing one is used)."""
+  exe = os.path.join(LAUNCHER_DIR, APP + ".exe")
+  own = os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(exe)  # started with it
+  if sys.prefix != sys.base_prefix and not own:  # virtual environment: its Scripts folder, its pyvenv.cfg
+    return os.path.join(sys.prefix, "Scripts", APP + ".exe"), None
+  return exe, f"home = {sys.base_prefix}\ninclude-system-site-packages = true\n"
+
+
+def version_resource():
+  """VS_VERSIONINFO resource that names the program GitMonitor."""
+  def block(key, value=b"", text=False, children=()):
+    k = (key + "\0").encode("utf-16-le")
+    data = k + b"\0" * (-(6 + len(k)) % 4) + value  # header and value start on 32-bit boundaries
+    for c in children:
+      data += b"\0" * (-(6 + len(data)) % 4) + c
+    return struct.pack("<3H", 6 + len(data), len(value) // 2 if text else len(value), int(text)) + data
+
+  major, minor = (int(x) for x in VERSION.split("."))
+  ver = major << 16 | minor
+  # VS_FIXEDFILEINFO: signature, struct version, file and product version, flags mask, flags,
+  # OS (VOS_NT_WINDOWS32), type (VFT_APP), subtype, date
+  fixed = struct.pack("<13I", 0xFEEF04BD, 0x10000, ver, 0, ver, 0, 0x3F, 0, 0x40004, 1, 0, 0, 0)
+  strings = [block(name, (value + "\0").encode("utf-16-le"), True)
+             for name, value in (("FileDescription", APP), ("ProductName", APP), ("FileVersion", VERSION),
+                                 ("ProductVersion", VERSION), ("InternalName", APP),
+                                 ("OriginalFilename", APP + ".exe"))]
+  return block("VS_VERSION_INFO", fixed, children=[
+    block("StringFileInfo", text=True, children=[block("040904B0", text=True, children=strings)]),
+    block("VarFileInfo", text=True, children=[block("Translation", struct.pack("<2H", 0x409, 1200))])])
+
+
+def make_launcher():
+  """Create GitMonitor.exe (and its pyvenv.cfg) when needed; returns its path. Raises OSError on failure."""
+  exe, cfg = launcher_path()
+  if cfg is not None:
+    cfg_file = os.path.join(os.path.dirname(exe), "pyvenv.cfg")
+    try:
+      with open(cfg_file, encoding="utf-8") as f:
+        current = f.read()
+    except OSError:
+      current = None
+    if current != cfg:
+      os.makedirs(os.path.dirname(exe), exist_ok=True)
+      with open(cfg_file, "w", encoding="utf-8") as f:
+        f.write(cfg)
+  if not os.path.exists(exe):
+    src = os.path.join(sys.base_prefix, "Lib", "venv", "scripts", "nt", "pythonw.exe")
+    tmp = exe + ".tmp"
+    shutil.copyfile(src, tmp)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.BeginUpdateResourceW.restype = ctypes.c_void_p
+    kernel32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+    kernel32.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort,
+                                         ctypes.c_char_p, ctypes.c_uint]
+    kernel32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    data = version_resource()
+    h = kernel32.BeginUpdateResourceW(tmp, False)
+    # RT_VERSION (16), resource 1, English (US): replaces the launcher's own version info
+    if not (h and kernel32.UpdateResourceW(h, 16, 1, 0x409, data, len(data))
+            and kernel32.EndUpdateResourceW(h, False)):
+      err = ctypes.WinError(ctypes.get_last_error())
+      os.remove(tmp)
+      raise err
+    os.replace(tmp, exe)
+  return exe
+
+
+def remove_launcher():
+  exe, cfg = launcher_path()
+  files = [exe] + ([os.path.join(os.path.dirname(exe), "pyvenv.cfg")] if cfg is not None else [])
+  for path in files:
+    try:
+      os.remove(path)
+    except OSError:  # missing, or in use because this instance was started with it
+      pass
+  if cfg is not None:
+    try:
+      os.rmdir(os.path.dirname(exe))
+    except OSError:
+      pass
+
+
 def autostart_command():
-  """Command run at login: this script with --tray (start in the tray); on Windows via pythonw (no console)."""
+  """Command run at login: this script with --tray (start in the tray); on Windows via GitMonitor.exe,
+  else pythonw (no console)."""
   exe, script = sys.executable, os.path.abspath(__file__)
   if WINDOWS:
-    pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
-    if os.path.exists(pythonw):
-      exe = pythonw
+    try:
+      exe = make_launcher()
+    except OSError:
+      pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
+      if os.path.exists(pythonw):
+        exe = pythonw
     return f'"{exe}" "{script}" --tray'
   return f"{desktop_quote(exe)} {desktop_quote(script)} --tray"
 
@@ -138,6 +234,7 @@ def set_autostart(on):
         winreg.DeleteValue(k, APP)
       except FileNotFoundError:
         pass
+      remove_launcher()
 
 
 def attempt(repo, *args):

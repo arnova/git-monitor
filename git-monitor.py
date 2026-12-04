@@ -338,6 +338,22 @@ def pull(repo):
   return s
 
 
+def reset_upstream(repo):
+  """Fetch, then make the branch match its upstream: local commits and changes to tracked files are discarded,
+  untracked files are kept. Nothing is reset when the fetch fails."""
+  s = fetch(repo)
+  if not s[6]:
+    s = status(repo, attempt(repo, "reset", "--hard", "--quiet", "@{u}"))
+  return s
+
+
+def discard_changes(repo):
+  """Discard staged and unstaged changes to tracked files. Newly added files are unstaged, not deleted, and
+  untracked files are kept. Also ends a merge in progress."""
+  err = attempt(repo, "reset", "--quiet") or attempt(repo, "checkout", "--quiet", "--", ".")
+  return status(repo, err)
+
+
 def push(repo):
   s = status(repo)
   if pos(s[3]) and not s[6]:
@@ -618,6 +634,56 @@ def main():
     save()
     show()
 
+  def confirm(title, text, action):
+    """Ask before a destructive action; returns True when the action button was clicked. Cancel is the default
+    button, so Enter or Escape does nothing harmful."""
+    box = QMessageBox(QMessageBox.Icon.Warning, title, text, parent=win)
+    ok = box.addButton(action, QMessageBox.ButtonRole.DestructiveRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(cancel)
+    box.setEscapeButton(cancel)
+    box.exec()
+    return box.clickedButton() is ok
+
+  def losses(p):
+    """What resetting repo p to its upstream throws away, from its row."""
+    r = rows[p]
+    if r[2] == "...":
+      return "status not read yet"
+    if not r[3].isdigit():
+      return "no upstream branch, can't be reset"
+    lost = [f"{r[3]} local commit{'' if r[3] == '1' else 's'}"] if pos(r[3]) else []
+    lost += ["uncommitted changes"] if r[5] else []
+    return ", ".join(lost) or "nothing to lose"
+
+  def ask_reset(targets):
+    lines = [f"{rel(p)}: {losses(p)}" for p in targets[:15]]
+    if len(targets) > 15:
+      lines.append(f"...and {len(targets) - 15} more")
+    text = ("Fetch, then make the branch match its upstream branch. This discards:\n\n" + "\n".join(lines) +
+            "\n\nUntracked files are kept. Discarded commits can usually be recovered with git reflog for a "
+            "while; uncommitted changes can't.")
+    if not confirm("Reset to upstream", text, "Reset"):
+      return
+    if busy:  # a background refresh started while the dialog was open
+      info.setText("Not reset: another action was still running, please try again")
+      return
+    run(reset_upstream, targets)
+
+  def ask_discard(targets):
+    lines = [f"{rel(p)}: " + ("status not read yet" if rows[p][2] == "..." else
+                             "uncommitted changes" if rows[p][5] else "nothing to discard") for p in targets[:15]]
+    if len(targets) > 15:
+      lines.append(f"...and {len(targets) - 15} more")
+    text = ("Discard all uncommitted changes to tracked files (staged and unstaged) in:\n\n" + "\n".join(lines) +
+            "\n\nThis can't be undone. Newly added and untracked files are kept; a merge in progress is ended.")
+    if not confirm("Discard uncommitted changes", text, "Discard"):
+      return
+    if busy:  # a background refresh started while the dialog was open
+      info.setText("Nothing discarded: another action was still running, please try again")
+      return
+    run(discard_changes, targets)
+
   def on_context_menu(pt):
     it = tree.itemAt(pt)
     if not it:
@@ -647,6 +713,9 @@ def main():
       if not common:
         branch_menu.addAction("(no branch common to all selected repos)").setEnabled(False)
     branch_menu.aboutToShow.connect(fill_branches)
+    menu.addSeparator()
+    menu.addAction("Reset to upstream..." + suffix, lambda: ask_reset(targets)).setEnabled(not busy)
+    menu.addAction("Discard uncommitted changes..." + suffix, lambda: ask_discard(targets)).setEnabled(not busy)
     menu.addSeparator()
     menu.addAction("Tick" + suffix, lambda: set_ticked(targets, True))
     menu.addAction("Untick" + suffix, lambda: set_ticked(targets, False))

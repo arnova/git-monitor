@@ -131,6 +131,12 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
 - **Fetch** on all selected rows
 - **Switch branch**: lists the branches (local and remote) that all selected repos have. A
   remote-only branch gets a local tracking branch.
+- **Reset to upstream**: fetch, then `git reset --hard` to the upstream branch, discarding local
+  commits and uncommitted changes to tracked files (untracked files are kept). Always asks first,
+  listing what each repo would lose; if the fetch fails, nothing is reset.
+- **Discard uncommitted changes**: throw away staged and unstaged changes to tracked files. Newly
+  added files are unstaged but kept, untracked files are kept, and a merge in progress is ended.
+  Always asks first; this can't be undone.
 - **Tick** / **Untick** the selected rows
 
 Ticking a checkbox on a row that is part of a multi-row selection ticks or unticks all selected rows.

@@ -34,13 +34,13 @@ To start it with Windows, put a shortcut to `pythonw.exe git-monitor.py` in the 
 | Repo   | Path relative to the root folder |
 | Branch | Checked-out branch |
 | Ahead / Behind | Commits ahead of / behind the upstream branch (`-` = no upstream) |
-| Dirty  | `yes` when the working tree has uncommitted changes |
+| Dirty  | `yes` when tracked files have uncommitted changes (untracked files are ignored) |
 | Error  | First line of the last git error for that repo; hover the row for the full message |
 
 Row colors:
 
-- **Red**: ahead, behind, dirty, or a git error. These repos need attention.
-- **Green**: in sync with upstream and clean.
+- **Red**: ahead, behind, uncommitted changes to tracked files, or a git error. These repos need attention.
+- **Green**: in sync with upstream and no changes to tracked files.
 - **No color**: no upstream branch, or the status is still being read.
 
 ### Sorting
@@ -53,7 +53,11 @@ Clicking the ✓ header ticks or unticks all repos.
 
 Select several rows with Ctrl+click or Shift+click, then right-click for:
 
-- **Fetch** and **Pull (ff-only)** on all selected rows
+- **Sync**: fetch, fast-forward if behind, then push if ahead. A branch that has diverged (both
+  ahead and behind) is not merged or rebased: the pull fails, nothing is pushed, and the error is shown.
+- **Pull (ff-only)** on all selected rows
+- **Push**: `git push` for selected repos that are ahead
+- **Fetch** on all selected rows
 - **Switch branch**: lists the branches (local and remote) that all selected repos have. A
   remote-only branch gets a local tracking branch.
 - **Tick** / **Untick** the selected rows
@@ -63,11 +67,22 @@ Ticking a checkbox on a row that is part of a multi-row selection ticks or untic
 ### Buttons
 
 - **Refresh**: re-read the local status of all repos (no network access)
-- **Fetch selected**: `git fetch` for the ticked repos
+- **Sync selected**: Sync (see above) for the ticked repos
 - **Pull selected (ff-only)**: `git pull --ff-only` for ticked repos that are behind
+- **Push selected**: `git push` for ticked repos that are ahead
+- **Fetch selected**: `git fetch` for the ticked repos
 - **Rescan folders**: search the root folder again for added or removed repos
 
-GitMonitor only reads the local status at start-up; fetching and pulling happen only when you ask.
+## Background checks
+
+While GitMonitor runs (also when it's minimized to the tray), it:
+
+- re-reads the local status of all repos every 5 minutes (no network access), and
+- fetches the ticked repos every 30 minutes.
+
+Both intervals can be changed in the settings file (`refresh_minutes`, `fetch_minutes`; 0 turns a
+check off). When a background check finds a ticked repo that became unsynced, or a repo that newly
+fails, you get a tray notification. Background checks never pull, push or switch branches.
 
 ## Tray icon
 
@@ -76,7 +91,7 @@ GitMonitor only reads the local status at start-up; fetching and pulling happen 
 - **Grey circle**: status still being read, or no repos ticked
 
 Uncommitted changes don't count as unsynced for the tray icon. Hover the icon for a summary;
-click it to show the window. Its right-click menu has Show window, Fetch selected and Quit.
+click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected and Quit.
 
 Closing the window asks whether to minimize to the tray or quit.
 
@@ -85,10 +100,13 @@ Closing the window asks whether to minimize to the tray or quit.
 When git reports an error (for example an unreachable remote, a pull that can't fast-forward, or a
 branch switch blocked by local changes), GitMonitor shows it in a popup, or in a tray notification
 while the window is hidden. The repo's row turns red and its Error column shows the message until
-the next action on that repo.
+the next fetch, pull, push or branch switch on that repo (Refresh keeps it).
 
-git never prompts for credentials (`GIT_TERMINAL_PROMPT=0`), so a remote that needs a password
-fails with an error instead of hanging. Use a credential manager or SSH keys for those remotes.
+git never prompts: not for passwords, not through Git Credential Manager's login window, and not for
+SSH passwords or unknown host keys. A remote that needs a login you haven't stored fails with an
+error instead of hanging. Log in once with git itself (or load your SSH key in an agent) to fix that.
+GitMonitor also hides SSH server banners, so they don't end up in error messages. If you have set
+your own SSH command (`GIT_SSH_COMMAND`, `GIT_SSH` or `core.sshCommand`), it is left alone.
 
 ## Settings
 
@@ -97,6 +115,8 @@ Settings are stored in `%APPDATA%\git-monitor.yaml`:
 ```yaml
 root: D:\GIT        # folder containing your repos (~ allowed)
 depth: 3            # folder levels below root to search
+refresh_minutes: 5  # local status check interval (0 = off)
+fetch_minutes: 30   # background fetch interval for ticked repos (0 = off)
 sort:               # remembered sort order (absent = default order)
   column: behind
   descending: true
@@ -105,5 +125,5 @@ repos: [...]        # cached repo list; refreshed by "Rescan folders"
 selected: [...]     # ticked repos
 ```
 
-You can edit `root` and `depth` by hand, but only while GitMonitor is closed, because it rewrites
+You can edit `root`, `depth` and the intervals by hand, but only while GitMonitor is closed, because it rewrites
 the file (comments are not kept).

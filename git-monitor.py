@@ -1,5 +1,6 @@
 """GitMonitor: show sync status of all git repos under a folder. Settings: %APPDATA%\\git-monitor.yaml"""
 APP = "GitMonitor"
+VERSION = "1.00"
 import os
 import subprocess
 import sys
@@ -7,7 +8,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import yaml  # pip install pyyaml
-from PySide6.QtCore import QObject, Qt, Signal  # pip install pyside6
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal  # pip install pyside6
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
                                QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
@@ -19,13 +20,17 @@ HEADER = """\
 # GitMonitor settings
 #   root:  folder containing your git repos (~ is allowed)
 #   depth: folder levels below root to search for repos (default 3)
+#   refresh_minutes: re-read the local status of all repos this often (default 5, 0 = off)
+#   fetch_minutes:   fetch the ticked repos this often (default 30, 0 = off)
 # The rest is kept by the app: repos = cached list (refresh with "Rescan folders"),
 # selected = repos ticked for syncing, scanned_root = the root that "repos" was built from,
 # sort = column the list is sorted on (absent: repos needing attention first).
 # The app rewrites this file, so edit it while the app is closed. Comments are not kept.
 """
 FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}  # fail instead of prompting
+# git must never wait for input nobody sees: fail instead of prompting for credentials
+# (git itself and Git Credential Manager's login window)
+ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 PATH_ROLE = Qt.ItemDataRole.UserRole
 SORT_COLS = {1: "repo", 2: "branch", 3: "ahead", 4: "behind", 5: "dirty", 6: "error"}  # names used in the settings file
 
@@ -38,8 +43,36 @@ def git(repo, *args):
   r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
                      env=ENV, creationflags=FLAGS)
   if r.returncode:
-    raise GitError(f"git {args[0]}: " + (r.stderr.strip() or f"exit code {r.returncode}"))
+    msg = "\n".join(l for l in r.stderr.strip().splitlines() if not l.startswith("hint:"))  # advice only
+    raise GitError(f"git {args[0]}: " + (msg.strip() or f"exit code {r.returncode}"))
   return r.stdout
+
+
+def headline(err):
+  """The line of a git error message that says what went wrong (git push starts with "To <url>")."""
+  lines = err.splitlines()
+  cmd = lines[0].split(":")[0] + ": " if lines else ""
+  for l in lines:
+    l = l[len(cmd):] if l.startswith(cmd) else l
+    if l.lstrip().startswith(("fatal:", "error:", "!")):
+      return cmd + l.strip()
+  return lines[0] if lines else ""
+
+
+def setup_git():
+  """Check that git can be run and finish ENV. Returns an error message, or "" when git works."""
+  try:
+    r = subprocess.run(["git", "config", "--get", "core.sshCommand"], capture_output=True, text=True,
+                       creationflags=FLAGS)
+  except OSError as e:
+    return f"git could not be started: {e}\n\nInstall Git for Windows and make sure git is on the PATH."
+  if r.returncode not in (0, 1):  # 1 = setting not present
+    return f"git does not work:\n{r.stderr.strip()}"
+  if not (os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or r.stdout.strip()):
+    # ssh: no password/host-key prompts (BatchMode), and no server banner in the error messages
+    # (LogLevel). Skipped when the user configured their own ssh command.
+    ENV["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o LogLevel=ERROR"
+  return ""
 
 
 def attempt(repo, *args):
@@ -78,7 +111,7 @@ def status(repo, err=""):
   """Row for repo; err = error of the git command run just before, shown along with any status error."""
   branch, ahead, behind, dirty = "?", "-", "-", ""
   try:
-    out = git(repo, "status", "--porcelain=v2", "--branch")
+    out = git(repo, "status", "--porcelain=v2", "--branch", "--untracked-files=no")  # untracked files don't count
   except GitError as e:
     return (repo, os.path.basename(repo), branch, ahead, behind, dirty, "\n".join(filter(None, (err, str(e)))))
   for l in out.splitlines():
@@ -87,7 +120,7 @@ def status(repo, err=""):
     elif l.startswith("# branch.ab"):
       a, b = l.split()[2:]
       ahead, behind = a[1:], b[1:]
-    elif not l.startswith("#"):
+    elif not l.startswith("#"):  # changed tracked file (staged, unstaged, renamed, conflict)
       dirty = "yes"
   return (repo, os.path.basename(repo), branch, ahead, behind, dirty, err)
 
@@ -100,6 +133,23 @@ def pull(repo):
   s = status(repo)
   if pos(s[4]) and not s[6]:
     s = status(repo, attempt(repo, "pull", "--ff-only", "--quiet"))
+  return s
+
+
+def push(repo):
+  s = status(repo)
+  if pos(s[3]) and not s[6]:
+    s = status(repo, attempt(repo, "push", "--quiet"))
+  return s
+
+
+def sync(repo):
+  """Fetch, fast-forward if behind, then push if ahead. Diverged branches stop at the (failing) pull."""
+  s = fetch(repo)
+  if pos(s[4]) and not s[6]:
+    s = status(repo, attempt(repo, "pull", "--ff-only", "--quiet"))
+  if pos(s[3]) and not s[6]:
+    s = status(repo, attempt(repo, "push", "--quiet"))
   return s
 
 
@@ -175,11 +225,17 @@ class Window(QMainWindow):
 def main():
   app = QApplication(sys.argv)
   app.setApplicationName(APP)
+  err = setup_git()
+  if err:
+    QMessageBox.critical(None, APP, err)
+    return
   cfg = {}
   if os.path.exists(CONFIG):
     with open(CONFIG, encoding="utf-8") as f:
       cfg = yaml.safe_load(f) or {}
   depth = int(cfg.get("depth", 3))
+  minutes = lambda key, default: (lambda v: int(v) if v.is_integer() else v)(float(cfg.get(key, default)))
+  refresh_minutes, fetch_minutes = minutes("refresh_minutes", 5), minutes("fetch_minutes", 30)
   root_cfg = cfg.get("root")
   if not root_cfg:  # nothing configured yet: ask once
     root_cfg = QFileDialog.getExistingDirectory(None, "Folder containing your git repos")
@@ -198,13 +254,14 @@ def main():
   blank = lambda p: (p, os.path.basename(p), "...", "", "", "", "")
   rows = {p: blank(p) for p in repos}
   busy = False
+  fitted = False  # window sized to its contents once the first status is in
   sort_cfg = cfg.get("sort") if isinstance(cfg.get("sort"), dict) else {}
   sort_col = {v: k for k, v in SORT_COLS.items()}.get(sort_cfg.get("column"))  # None = default order:
   sort_desc = bool(sort_cfg.get("descending")) and sort_col is not None      # needing attention first, then by name
   has_tray = QSystemTrayIcon.isSystemTrayAvailable()
 
   win = Window()
-  win.setWindowTitle(f"{APP} - repos in {root_dir}" + ("" if has_tray else "  (no system tray available)"))
+  win.setWindowTitle(f"{APP} {VERSION} - repos in {root_dir}" + ("" if has_tray else "  (no system tray available)"))
   tree = QTreeWidget()
   tree.setColumnCount(7)
   tree.setHeaderLabels(["✓", "Repo", "Branch", "Ahead", "Behind", "Dirty", "Error"])
@@ -213,6 +270,7 @@ def main():
     tree.headerItem().setToolTip(c, "Click to sort (ascending, descending, default)")
   tree.setRootIsDecorated(False)
   tree.setUniformRowHeights(True)
+  tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # scrollbar range in pixels (fit_window)
   tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
   tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
   # Solid blue selection: the default highlight is a faint overlay that the red/green rows hide
@@ -273,7 +331,7 @@ def main():
     tree.blockSignals(True)
     tree.clear()
     for r in sorted_rows():
-      it = QTreeWidgetItem(["", rel(r[0]), *r[2:6], r[6].split("\n")[0]])
+      it = QTreeWidgetItem(["", rel(r[0]), *r[2:6], headline(r[6])])
       it.setData(0, PATH_ROLE, r[0])
       it.setCheckState(0, check(r[0]))
       if r[6]:
@@ -295,7 +353,7 @@ def main():
     summary()
 
   def save():
-    data = {"root": root_cfg, "depth": depth}
+    data = {"root": root_cfg, "depth": depth, "refresh_minutes": refresh_minutes, "fetch_minutes": fetch_minutes}
     if sort_col is not None:
       data["sort"] = {"column": SORT_COLS[sort_col], "descending": sort_desc}
     data.update({"scanned_root": root_dir, "repos": repos, "selected": sorted(selected)})
@@ -348,8 +406,10 @@ def main():
     targets = [i.data(0, PATH_ROLE) for i in tree.selectedItems()]
     suffix = f" ({len(targets)} repos)" if len(targets) > 1 else ""
     menu = QMenu(tree)
-    menu.addAction("Fetch" + suffix, lambda: run(fetch, targets))
+    menu.addAction("Sync (fetch, pull ff-only, push)" + suffix, lambda: run(sync, targets))
     menu.addAction("Pull (ff-only)" + suffix, lambda: run(pull, targets))
+    menu.addAction("Push" + suffix, lambda: run(push, targets))
+    menu.addAction("Fetch" + suffix, lambda: run(fetch, targets))
     branch_menu = menu.addMenu("Switch branch" + suffix)
 
     def fill_branches():  # on first open only: reading branches of many repos takes a moment
@@ -380,12 +440,14 @@ def main():
 
   relay.done.connect(finished)
 
-  def run(fn, targets, apply=None):
+  def run(fn, targets, apply=None, quiet=False):
+    """Run fn on targets in the background; quiet = timer run: no messages, skipped when there's nothing to do."""
     nonlocal busy
     if busy:
       return
     if not targets:
-      info.setText("No repos selected")
+      if not quiet:
+        info.setText("No repos selected")
       return
     busy = True
     info.setText("Working...")
@@ -399,10 +461,61 @@ def main():
         relay.done.emit(err, lambda e: info.setText(f"Error: {e}"))
     threading.Thread(target=work, daemon=True).start()
 
-  def apply_rows(res):
-    rows.update({r[0]: r for r in res})
+  def fit_window():
+    """Size columns to their contents and the window so that all columns and rows fit (within the screen)."""
+    for c in range(6):
+      tree.resizeColumnToContents(c)
+    # Error column: as wide as its longest line, but long messages are cut (the tooltip shows them in full)
+    err_w = min(max(tree.sizeHintForColumn(6), header.sectionSizeHint(6)), 400)
+    want = QSize(sum(tree.columnWidth(c) for c in range(6)) + err_w + tree.verticalScrollBar().sizeHint().width()
+                 + 2 * tree.frameWidth(),
+                 header.height() + tree.topLevelItemCount() * max(tree.sizeHintForRow(0), 1)
+                 + 2 * tree.frameWidth())
+    screen = (win.screen() or app.primaryScreen()).availableGeometry()
+    frame = win.frameGeometry().size() - win.size()  # title bar and borders
+    largest = screen.size() - frame
+    win.resize((win.size() + want - tree.size()).boundedTo(largest))
+    for _ in range(3):  # the estimate can be a few pixels off: grow by what the scrollbars still scroll
+      app.processEvents()
+      hsb, vsb = tree.horizontalScrollBar(), tree.verticalScrollBar()
+      extra = QSize(hsb.maximum() if hsb.isVisible() else 0, vsb.maximum() if vsb.isVisible() else 0)
+      new = (win.size() + extra).boundedTo(largest)
+      if extra.isNull() or new == win.size():
+        break
+      win.resize(new)
+    geo = win.frameGeometry()  # keep the whole window on the screen (move() positions the frame)
+    win.move(max(screen.left(), min(geo.left(), screen.right() + 1 - geo.width())),
+             max(screen.top(), min(geo.top(), screen.bottom() + 1 - geo.height())))
+
+  def unsynced():
+    return {p for p in repos if p in selected and (pos(rows[p][3]) or pos(rows[p][4]))}
+
+  def apply_rows(res, keep_errors=False, quiet=False):
+    """keep_errors: a local status refresh keeps the error of the last fetch/pull/push/switch.
+    quiet: timer run; instead of an error popup, a tray notification for repos that became unsynced or failed."""
+    nonlocal fitted
+    before, failed_before = unsynced(), {p for p, r in rows.items() if r[6]}
+    for r in res:
+      old = rows.get(r[0])
+      if keep_errors and old and old[6] and not r[6]:
+        r = r[:6] + (old[6],)
+      rows[r[0]] = r
     show()
-    report([r for r in res if r[6]])
+    if not fitted:
+      fitted = True
+      fit_window()
+    if not quiet:
+      report([r for r in res if r[6]])
+      return
+    news = [f"{rel(p)}: unsynced" for p in sorted(unsynced() - before)]
+    news += [f"{rel(r[0])}: {headline(r[6])}" for r in res if r[6] and r[0] not in failed_before]
+    if news and tray:
+      title = f"{len(news)} repo{'s' if len(news) > 1 else ''} need{'' if len(news) > 1 else 's'} attention"
+      tray.showMessage(title, "\n".join(news[:8]) + ("\n..." if len(news) > 8 else ""),
+                       QSystemTrayIcon.MessageIcon.Information)
+
+  def refresh_status(quiet=False):
+    run(status, repos, lambda res: apply_rows(res, keep_errors=True, quiet=quiet), quiet)
 
   def apply_scan(res):
     for p in set(rows) - set(res[0]):
@@ -452,6 +565,7 @@ def main():
     tray = QSystemTrayIcon(images[None])
     tray_menu = QMenu()
     tray_menu.addAction("Show window", show_window)
+    tray_menu.addAction("Sync selected", lambda: run(sync, chosen()))
     tray_menu.addAction("Fetch selected", lambda: run(fetch, chosen()))
     tray_menu.addSeparator()
     tray_menu.addAction("Quit", quit_app)
@@ -461,9 +575,22 @@ def main():
     win.hide_on_close = True  # closing the window hides it to the tray
     app.setQuitOnLastWindowClosed(False)
 
-  for text, cmd in (("Refresh", lambda: run(status, repos)),
-                    ("Fetch selected", lambda: run(fetch, chosen())),
+  # Background checks (only status and fetch: never pull or push on its own). A tick while another
+  # action is running is skipped; the next one catches up.
+  timers = []
+  for minutes, tick in ((refresh_minutes, lambda: refresh_status(quiet=True)),
+                        (fetch_minutes, lambda: run(fetch, chosen(), lambda res: apply_rows(res, quiet=True), True))):
+    if minutes > 0:
+      t = QTimer(win)
+      t.timeout.connect(tick)
+      t.start(int(minutes * 60_000))
+      timers.append(t)
+
+  for text, cmd in (("Refresh", refresh_status),
+                    ("Sync selected", lambda: run(sync, chosen())),
                     ("Pull selected (ff-only)", lambda: run(pull, chosen())),
+                    ("Push selected", lambda: run(push, chosen())),
+                    ("Fetch selected", lambda: run(fetch, chosen())),
                     ("Rescan folders", lambda: run(lambda r: find_repos(r, depth), [root_dir], apply_scan))):
     b = QPushButton(text)
     b.clicked.connect(lambda _=False, cmd=cmd: cmd())
@@ -471,7 +598,7 @@ def main():
   bar.addStretch()
   show()
   save()
-  run(status, repos)  # local only; fetching/pulling/rescanning happen on request
+  run(status, repos)  # local only; fetching happens on request and on the fetch timer
   win.show()
   if tray:
     tray.show()

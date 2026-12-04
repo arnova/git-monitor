@@ -60,9 +60,10 @@ Clicking the ✓ header ticks or unticks all repos.
 
 Select several rows with Ctrl+click or Shift+click, then right-click for:
 
-- **Sync**: fetch, fast-forward if behind, then push if ahead. A branch that has diverged (both
-  ahead and behind) is not merged or rebased: the pull fails, nothing is pushed, and the error is shown.
-- **Pull (ff-only)** on all selected rows
+- **Sync**: Pull (below), then push if ahead. A branch with commits of its own that diverged from
+  the remote is never merged or rebased: the pull fails, nothing is pushed, and the error is shown.
+- **Pull (ff-only)**: fetch, then fast-forward the branch if it is behind. Uncommitted changes are
+  fine as long as they don't conflict.
 - **Push**: `git push` for selected repos that are ahead
 - **Fetch** on all selected rows
 - **Switch branch**: lists the branches (local and remote) that all selected repos have. A
@@ -75,10 +76,19 @@ Ticking a checkbox on a row that is part of a multi-row selection ticks or untic
 
 - **Refresh**: re-read the local status of all repos (no network access)
 - **Sync selected**: Sync (see above) for the ticked repos
-- **Pull selected (ff-only)**: `git pull --ff-only` for ticked repos that are behind
+- **Pull selected (ff-only)**: Pull (see above) for the ticked repos
 - **Push selected**: `git push` for ticked repos that are ahead
 - **Fetch selected**: `git fetch` for the ticked repos
 - **Rescan folders**: search the root folder again for added or removed repos
+
+### Force pushes from another computer
+
+When a branch was force-pushed on the remote (history rewritten), your local branch is both ahead
+and behind, so it can't be fast-forwarded. Pull and Sync check whether every local commit was on the
+remote before the force push: then nothing local can be lost, and the branch is moved to the new
+remote history (`git reset --keep`, which refuses when uncommitted changes would be overwritten).
+Sync does not push the old commits back. If you have commits of your own that were never pushed,
+GitMonitor leaves the branch alone and shows the error; merging or rebasing is up to you.
 
 ## Background checks
 
@@ -93,9 +103,9 @@ fails, you get a tray notification. Background checks never pull, push or switch
 
 ## Tray icon
 
-- **Green circle**: all ticked repos are in sync
-- **Orange square with a number**: that many ticked repos are ahead or behind
-- **Grey circle**: status still being read, or no repos ticked
+- **Green circle with "git"**: all ticked repos are in sync
+- **Orange square with "git" and a number**: that many ticked repos are ahead or behind
+- **Grey circle with "git"**: status still being read, or no repos ticked
 
 Uncommitted changes don't count as unsynced for the tray icon. Hover the icon for a summary;
 click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected, Start with Windows (Linux: Start at login) and Quit.

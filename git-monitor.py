@@ -191,10 +191,39 @@ def fetch(repo):
   return status(repo, attempt(repo, "fetch", "--quiet"))
 
 
+def remote_rewritten(repo):
+  """True when the upstream branch was force-pushed and every local commit was on it before: moving the local
+  branch to the new upstream then loses nothing. Uses the reflog of the remote-tracking branch (its earlier tips).
+  The reflog file is read directly: each line holds the old and the new tip, and `git reflog` only shows the new
+  one, which misses the tip from before the first fetch after a clone."""
+  try:
+    ref = git(repo, "rev-parse", "--symbolic-full-name", "@{u}").strip()
+    current = git(repo, "rev-parse", "@{u}").strip()
+    log = os.path.join(repo, git(repo, "rev-parse", "--git-path", "logs/" + ref).strip())
+    with open(log, encoding="utf-8", errors="replace") as f:
+      lines = f.readlines()[-100:]
+  except (GitError, OSError):
+    return False
+  tips = {sha for l in lines for sha in l.split()[:2]} - {current, "0" * 40}
+  return any(not attempt(repo, "merge-base", "--is-ancestor", "HEAD", sha) for sha in tips)
+
+
+def catch_up(repo, s):
+  """Update a branch that is behind: fast-forward, or after a force push on the remote, move to the new upstream
+  (reset --keep refuses when uncommitted changes would be overwritten). Branches with commits of their own that
+  were never on the remote are left alone: the pull fails and the error is shown."""
+  if pos(s[3]) and remote_rewritten(repo):
+    return status(repo, attempt(repo, "reset", "--keep", "--quiet", "@{u}"))
+  # merge --ff-only instead of pull --ff-only: a pull.rebase setting would make pull refuse whenever there are
+  # uncommitted changes, even when they don't conflict
+  return status(repo, attempt(repo, "merge", "--ff-only", "--quiet", "@{u}"))
+
+
 def pull(repo):
-  s = status(repo)
+  """Fetch, then catch up if behind."""
+  s = fetch(repo)
   if pos(s[4]) and not s[6]:
-    s = status(repo, attempt(repo, "pull", "--ff-only", "--quiet"))
+    s = catch_up(repo, s)
   return s
 
 
@@ -206,10 +235,11 @@ def push(repo):
 
 
 def sync(repo):
-  """Fetch, fast-forward if behind, then push if ahead. Diverged branches stop at the (failing) pull."""
+  """Fetch, catch up if behind, then push if ahead. Diverged branches stop at the (failing) pull; after a force
+  push on the remote the branch is no longer ahead, so the old commits are not pushed back."""
   s = fetch(repo)
   if pos(s[4]) and not s[6]:
-    s = status(repo, attempt(repo, "pull", "--ff-only", "--quiet"))
+    s = catch_up(repo, s)
   if pos(s[3]) and not s[6]:
     s = status(repo, attempt(repo, "push", "--quiet"))
   return s
@@ -236,24 +266,31 @@ def branches(repo):
 
 
 def glyph(color, count=None):
-  """Circle, or with a count: rounded square showing that number (legible down to 16 px)."""
+  """Circle with "git", or with a count: rounded square with a small "git" above that number."""
   pm = QPixmap(64, 64)
   pm.fill(Qt.GlobalColor.transparent)
   p = QPainter(pm)
   p.setRenderHint(QPainter.RenderHint.Antialiasing)
   p.setPen(Qt.PenStyle.NoPen)
   p.setBrush(QColor(color))
+  font = QFont("Segoe UI")
+  font.setBold(True)
+
+  def text(rect, size, s):
+    font.setPixelSize(size)
+    p.setFont(font)
+    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, s)
+
   if count is None:
-    p.drawEllipse(6, 6, 52, 52)
+    p.drawEllipse(0, 0, 64, 64)
+    p.setPen(QColor("#ffffff"))
+    text(pm.rect().adjusted(0, -4, 0, 0), 30, "git")
   else:
     p.drawRoundedRect(0, 0, 64, 64, 12, 12)
-    text = str(count) if count < 100 else "99+"
-    font = QFont("Segoe UI")
-    font.setBold(True)
-    font.setPixelSize({1: 58, 2: 46}.get(len(text), 32))
-    p.setFont(font)
     p.setPen(QColor("#ffffff"))
-    p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, text)
+    number = str(count) if count < 100 else "99+"
+    text(pm.rect().adjusted(0, -4, 0, -38), 24, "git")
+    text(pm.rect().adjusted(0, 18, 0, 0), {1: 46, 2: 40}.get(len(number), 28), number)
   p.end()
   return QIcon(pm)
 

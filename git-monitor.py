@@ -7,6 +7,9 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+if os.name == "nt":
+  import winreg
+
 import yaml  # pip install pyyaml
 from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal  # pip install pyside6
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
@@ -73,6 +76,65 @@ def setup_git():
     # (LogLevel). Skipped when the user configured their own ssh command.
     ENV["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o LogLevel=ERROR"
   return ""
+
+
+# Start at login. Windows: value in the per-user Run key of the registry (HKEY_CURRENT_USER).
+# Linux: freedesktop autostart entry, honored by GNOME, KDE, XFCE, Cinnamon, ...
+WINDOWS = os.name == "nt"
+AUTOSTART_SUPPORTED = WINDOWS or sys.platform.startswith("linux")
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+AUTOSTART_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                              "autostart", "git-monitor.desktop")
+
+
+def desktop_quote(arg):
+  """Quote one argument for the Exec line of a .desktop file (freedesktop Desktop Entry spec)."""
+  for c in '\\"`$':
+    arg = arg.replace(c, "\\" + c)
+  return f'"{arg}"'
+
+
+def autostart_command():
+  """Command run at login: this script with --tray (start in the tray); on Windows via pythonw (no console)."""
+  exe, script = sys.executable, os.path.abspath(__file__)
+  if WINDOWS:
+    pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
+    if os.path.exists(pythonw):
+      exe = pythonw
+    return f'"{exe}" "{script}" --tray'
+  return f"{desktop_quote(exe)} {desktop_quote(script)} --tray"
+
+
+def autostart_enabled():
+  if not WINDOWS:
+    return os.path.exists(AUTOSTART_FILE)
+  try:
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+      winreg.QueryValueEx(k, APP)
+    return True
+  except OSError:
+    return False
+
+
+def set_autostart(on):
+  if not WINDOWS:
+    if on:
+      os.makedirs(os.path.dirname(AUTOSTART_FILE), exist_ok=True)
+      with open(AUTOSTART_FILE, "w", encoding="utf-8") as f:
+        f.write("[Desktop Entry]\nType=Application\n"
+                f"Name={APP}\nComment=Sync status of git repositories\n"
+                f"Exec={autostart_command()}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+    elif os.path.exists(AUTOSTART_FILE):
+      os.remove(AUTOSTART_FILE)
+    return
+  with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+    if on:
+      winreg.SetValueEx(k, APP, 0, winreg.REG_SZ, autostart_command())
+    else:
+      try:
+        winreg.DeleteValue(k, APP)
+      except FileNotFoundError:
+        pass
 
 
 def attempt(repo, *args):
@@ -501,7 +563,7 @@ def main():
         r = r[:6] + (old[6],)
       rows[r[0]] = r
     show()
-    if not fitted:
+    if not fitted and win.isVisible():  # hidden in the tray: show_window() sizes it later
       fitted = True
       fit_window()
     if not quiet:
@@ -553,9 +615,20 @@ def main():
                                   f"all {len(sel)} selected repos synced"))
 
   def show_window():
+    nonlocal fitted
     win.showNormal()
     win.raise_()
     win.activateWindow()
+    if not fitted and any(r[2] != "..." for r in rows.values()):  # started in the tray: size it on first show
+      fitted = True
+      fit_window()
+
+  def toggle_autostart(on):
+    try:
+      set_autostart(on)
+    except OSError as e:
+      QMessageBox.warning(win, APP, f"Could not change the autostart setting:\n{e}")
+    autostart_action.setChecked(autostart_enabled())  # show the real state, also after a failure
 
   def quit_app():
     win.hide_on_close = False  # otherwise the close event Qt sends on quit is ignored
@@ -568,6 +641,16 @@ def main():
     tray_menu.addAction("Sync selected", lambda: run(sync, chosen()))
     tray_menu.addAction("Fetch selected", lambda: run(fetch, chosen()))
     tray_menu.addSeparator()
+    if AUTOSTART_SUPPORTED:
+      autostart_action = tray_menu.addAction("Start with Windows" if WINDOWS else "Start at login")
+      autostart_action.setCheckable(True)
+      autostart_action.setChecked(autostart_enabled())
+      autostart_action.triggered.connect(toggle_autostart)
+      if autostart_enabled():
+        try:
+          set_autostart(True)  # keep the command current when the script or Python has moved
+        except OSError:
+          pass
     tray_menu.addAction("Quit", quit_app)
     tray.setContextMenu(tray_menu)
     tray.activated.connect(lambda reason: show_window() if reason in (
@@ -599,7 +682,8 @@ def main():
   show()
   save()
   run(status, repos)  # local only; fetching happens on request and on the fetch timer
-  win.show()
+  if not (tray and "--tray" in sys.argv[1:]):  # --tray (used by autostart): start minimized to the tray
+    win.show()
   if tray:
     tray.show()
   sys.exit(app.exec())

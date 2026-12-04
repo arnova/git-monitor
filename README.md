@@ -23,8 +23,15 @@ pythonw git-monitor.py
 `pythonw` starts it without a console window. On first start GitMonitor asks for the folder that
 contains your repositories. It then searches that folder (3 levels deep by default) for git repos.
 
-To start it with Windows, put a shortcut to `pythonw.exe git-monitor.py` in the folder that
-`Win+R` → `shell:startup` opens.
+To start it with Windows, tick **Start with Windows** in the tray icon's right-click menu. That
+adds GitMonitor to your user's autostart list (registry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`,
+no admin rights needed); unticking removes it. At login it starts with `pythonw` and `--tray`, so it
+goes straight to the tray without a console window. You can also start it that way yourself:
+`pythonw git-monitor.py --tray`.
+
+On Linux the menu item is called **Start at login**. It writes (or removes)
+`~/.config/autostart/git-monitor.desktop`, the freedesktop autostart entry that GNOME, KDE, XFCE,
+Cinnamon and most other desktops honor. That also starts GitMonitor with `--tray`.
 
 ## The window
 
@@ -91,7 +98,7 @@ fails, you get a tray notification. Background checks never pull, push or switch
 - **Grey circle**: status still being read, or no repos ticked
 
 Uncommitted changes don't count as unsynced for the tray icon. Hover the icon for a summary;
-click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected and Quit.
+click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected, Start with Windows (Linux: Start at login) and Quit.
 
 Closing the window asks whether to minimize to the tray or quit.
 

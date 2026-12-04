@@ -273,6 +273,13 @@ def needs(r):  # r = (path, name, branch, ahead, behind, dirty, error)
   return pos(r[3]) or pos(r[4]) or bool(r[5]) or bool(r[6])
 
 
+def severity(r):
+  """Most serious problem of a row: 3 = error or diverged (ahead and behind), 2 = ahead or behind (Sync fixes it),
+  1 = only uncommitted changes, 0 = none."""
+  ahead, behind = pos(r[3]), pos(r[4])
+  return 3 if r[6] or (ahead and behind) else 2 if ahead or behind else 1 if r[5] else 0
+
+
 def status(repo, err=""):
   """Row for repo; err = error of the git command run just before, shown along with any status error."""
   branch, ahead, behind, dirty = "?", "-", "-", ""
@@ -369,8 +376,8 @@ def branches(repo):
   return names
 
 
-def glyph(color, count=None):
-  """Circle with "git", or with a count: rounded square with a small "git" above that number."""
+def glyph(color, count=None, fg="#ffffff"):
+  """Circle with "git", or with a count: rounded square with a small "git" above that number; fg = text color."""
   pm = QPixmap(64, 64)
   pm.fill(Qt.GlobalColor.transparent)
   p = QPainter(pm)
@@ -387,11 +394,11 @@ def glyph(color, count=None):
 
   if count is None:
     p.drawEllipse(0, 0, 64, 64)
-    p.setPen(QColor("#ffffff"))
+    p.setPen(QColor(fg))
     text(pm.rect().adjusted(0, -4, 0, 0), 30, "git")
   else:
     p.drawRoundedRect(0, 0, 64, 64, 12, 12)
-    p.setPen(QColor("#ffffff"))
+    p.setPen(QColor(fg))
     number = str(count) if count < 100 else "99+"
     text(pm.rect().adjusted(0, -4, 0, -38), 24, "git")
     text(pm.rect().adjusted(0, 18, 0, 0), {1: 46, 2: 40}.get(len(number), 28), number)
@@ -551,9 +558,7 @@ def main():
           it.setToolTip(c, r[6])
       # Most serious first: red = error or diverged (ahead and behind), orange = ahead or behind (Sync fixes it),
       # yellow = only uncommitted changes, green = in sync and clean, uncolored = no upstream or still reading
-      ahead, behind = pos(r[3]), pos(r[4])
-      bg = (error_bg if r[6] or (ahead and behind) else unsynced_bg if ahead or behind else
-            dirty_bg if r[5] else synced_bg if r[3] == r[4] == "0" else None)
+      bg = {3: error_bg, 2: unsynced_bg, 1: dirty_bg}.get(severity(r), synced_bg if r[3] == r[4] == "0" else None)
       if bg:
         for c in range(7):
           it.setBackground(c, bg)
@@ -763,24 +768,31 @@ def main():
   header.sectionClicked.connect(on_header_click)
   tree.customContextMenuRequested.connect(on_context_menu)
 
-  # Tray icon: green circle = selected repos all synced, orange square with a number = that many
-  # selected repos are ahead/behind, grey = unknown. (Dirty working trees don't count as unsynced.)
+  # Tray and taskbar icon, colored like the rows: a square in the color of the most serious problem among the
+  # selected repos (red = error/diverged, orange = ahead/behind, yellow = only uncommitted changes) with the
+  # number of selected repos that have a problem; green circle = all synced and clean, grey = unknown.
+  icon_colors = {3: ("#d93636", "#ffffff"), 2: ("#e07b00", "#ffffff"), 1: ("#f0c000", "#000000")}
   images = {None: glyph("#888888"), 0: glyph("#2e9e4f")}
 
   def update_tray():
     sel = [rows[p] for p in repos if p in selected]
-    n = sum(1 for r in sel if pos(r[3]) or pos(r[4]))
-    state = None if not sel or any(r[2] == "..." for r in sel) else n
+    levels = [severity(r) for r in sel]
+    n = sum(1 for v in levels if v)
+    state = None if not sel or any(r[2] == "..." for r in sel) else (max(levels), n) if n else 0
     if state not in images:
-      images[state] = glyph("#e07b00", state)
+      color, fg = icon_colors[state[0]]
+      images[state] = glyph(color, n, fg)
     win.setWindowIcon(images[state])
     if not tray:
       return
     tray.setIcon(images[state])
+    parts = [f"{c} {what}" for c, what in ((levels.count(3), "with errors or diverged"),
+                                           (levels.count(2), "unsynced"),
+                                           (levels.count(1), "with uncommitted changes")) if c]
     tray.setToolTip(f"{APP}: " + ("no repos selected" if not sel else
                                   "reading status..." if state is None else
-                                  f"{n} of {len(sel)} selected repos unsynced" if n else
-                                  f"all {len(sel)} selected repos synced"))
+                                  f"{n} of {len(sel)} selected repos need attention: " + ", ".join(parts) if n else
+                                  f"all {len(sel)} selected repos synced and clean"))
 
   def show_window():
     nonlocal fitted

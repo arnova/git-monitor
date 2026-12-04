@@ -142,7 +142,8 @@ Ticking a checkbox on a row that is part of a multi-row selection ticks or untic
 - **Pull selected (ff-only)**: Pull (see above) for the ticked repos
 - **Push selected**: `git push` for ticked repos that are ahead
 - **Fetch selected**: `git fetch` for the ticked repos
-- **Rescan folders**: search the root folder again for added or removed repos
+- **Rescan folders**: search the root folder again for added or removed repos. A repo whose folder
+  was deleted also drops out of the list by itself at startup and on every refresh.
 
 ### Force pushes from another computer
 
@@ -166,12 +167,15 @@ fails, you get a tray notification. Background checks never pull, push or switch
 
 ## Tray icon
 
-- **Green circle with "git"**: all ticked repos are in sync
-- **Orange square with "git" and a number**: that many ticked repos are ahead or behind
+The tray icon (and the window's taskbar icon) uses the row colors for the ticked repos:
+
+- **Square with "git" and a number**: that many ticked repos need attention. The color is the most
+  serious one among them: **red** (git error or diverged), **orange** (ahead or behind) or
+  **yellow** (only uncommitted changes)
+- **Green circle with "git"**: all ticked repos are in sync and clean
 - **Grey circle with "git"**: status still being read, or no repos ticked
 
-Uncommitted changes don't count as unsynced for the tray icon. Hover the icon for a summary;
-click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected,
+Hover the icon for a summary per color; click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected,
 Start with Windows (Linux: Start at login) and Quit. On Linux, see
 [Tray icon on Linux](#tray-icon-on-linux) if the icon doesn't appear.
 

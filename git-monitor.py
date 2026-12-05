@@ -1,7 +1,7 @@
 """GitMonitor: show sync status of all git repos under a folder.
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
-VERSION = "1.02"
+VERSION = "1.02a"
 import os
 import shutil
 import struct
@@ -966,6 +966,13 @@ def main():
   def quit_app():
     win.hide_on_close = False  # otherwise the close event Qt sends on quit is ignored
     app.quit()
+
+  # Logout/shutdown: the session manager first asks the app to save its state, then closes its windows
+  # (Qt 5) or tells it to quit (Qt 6). Without this, closeEvent would ask "Minimize to the tray or quit?"
+  # and ignore the close, which the session manager reports as the app refusing to quit.
+  def session_ending(_manager):
+    win.hide_on_close = False
+  app.commitDataRequest.connect(session_ending)
 
   if has_tray:
     tray = QSystemTrayIcon(images[None])

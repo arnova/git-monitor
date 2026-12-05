@@ -8,7 +8,7 @@ changes, or have errors, and fetch, pull or switch branches in one go.
 
 - Python 3.10 or newer
 - git on the `PATH`
-- Python packages PySide6 and PyYAML
+- Python packages PySide6 (or PySide2) and PyYAML
 
 **Windows:**
 
@@ -17,14 +17,23 @@ pip install pyside6 pyyaml
 ```
 
 **Linux:** most current distributions (Debian, Ubuntu, Fedora, ...) don't allow `pip install` into the
-system Python ("externally-managed-environment"). Either install the distribution's packages, for
-example on Debian/Ubuntu:
+system Python ("externally-managed-environment"). Either install the distribution's packages
+(package names differ per distribution):
 
-```
-sudo apt install python3-pyside6.qtwidgets python3-yaml
-```
+- Debian 13 or newer, Ubuntu 25.04 or newer:
 
-(package names differ per distribution), or use a virtual environment:
+  ```
+  sudo apt install python3-pyside6.qtwidgets python3-yaml
+  ```
+
+- Older releases without a PySide6 package, such as Debian 12, Ubuntu 24.04 and Linux Mint 22: use
+  PySide2 (Qt 5) instead; the app picks it up when PySide6 is missing:
+
+  ```
+  sudo apt install python3-pyside2.qtwidgets python3-yaml
+  ```
+
+Or use a virtual environment:
 
 ```
 python3 -m venv ~/.venvs/git-monitor

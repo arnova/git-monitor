@@ -1,7 +1,7 @@
 """GitMonitor: show sync status of all git repos under a folder.
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
-VERSION = "1.01"
+VERSION = "1.02"
 import os
 import shutil
 import struct
@@ -15,11 +15,20 @@ if os.name == "nt":
   import winreg
 
 import yaml  # pip install pyyaml
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal  # pip install pyside6
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
-                               QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout, QWidget)
+try:  # pip install pyside6
+  from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+  from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+  from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
+                                 QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
+                                 QTreeWidgetItem, QVBoxLayout, QWidget)
+except ImportError:  # PySide2 (Qt 5.15), for distributions without a PySide6 package (Ubuntu 24.04, Mint 22)
+  from PySide2.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+  from PySide2.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+  from PySide2.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
+                                 QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
+                                 QTreeWidgetItem, QVBoxLayout, QWidget)
+  for _cls in (QApplication, QMenu, QMessageBox):  # PySide2 only has exec_() (a plain alias crashes)
+    _cls.exec = lambda self, *args: self.exec_(*args)
 
 # Settings folder: %APPDATA% on Windows, $XDG_CONFIG_HOME (normally ~/.config) elsewhere
 CONFIG_DIR = (os.environ.get("APPDATA") if os.name == "nt" else None) or \

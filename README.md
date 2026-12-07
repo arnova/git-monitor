@@ -189,21 +189,22 @@ GitMonitor leaves the branch alone and shows the error; merging or rebasing is u
 
 ## Background checks
 
-While GitMonitor runs (also when it's minimized to the tray), it:
+At startup GitMonitor fetches the ticked repos and reads the local status of the others. While it
+runs (also when it's minimized to the tray), it:
 
 - re-reads the local status of all repos every 5 minutes (no network access), and
 - fetches the ticked repos every 30 minutes.
 
 Both intervals can be changed in the settings file (`refresh_minutes`, `fetch_minutes`; 0 turns a
-check off). Background checks never pull, push or switch branches.
+check off; with `fetch_minutes: 0` startup doesn't fetch either). Background checks never pull, push
+or switch branches.
 
 When a background check finds new incoming or outgoing commits in a ticked repo (also when it was
 already behind or ahead), or a repo that newly fails, you get a desktop notification (a Windows
 notification, or a desktop notification on Linux): one for all of them, a line per repo (by name).
 When they don't all fit (Windows allows 255 characters), it lists the first ones and "...and N
-more". At startup you get one for the ticked repos that are behind or ahead (as of their last
-fetch). On Linux without a system tray,
-`notify-send` is used for this (package `libnotify-bin` or `libnotify`). Turn notifications off with
+more". At startup you get one for the ticked repos that are behind or ahead. On Linux without a
+system tray, `notify-send` is used for this (package `libnotify-bin` or `libnotify`). Turn notifications off with
 `notify: false` in the settings file. Uncommitted changes don't trigger a notification.
 
 On Windows, GitMonitor registers its name and icon for notifications at every start (registry:
@@ -254,7 +255,7 @@ on Linux (or `$XDG_CONFIG_HOME/git-monitor.yaml` when that is set):
 root: D:\GIT        # folder containing your repos (~ allowed, e.g. ~/git)
 depth: 3            # folder levels below root to search
 refresh_minutes: 5  # local status check interval (0 = off)
-fetch_minutes: 30   # background fetch interval for ticked repos (0 = off)
+fetch_minutes: 30   # background fetch interval for ticked repos (0 = off, also at startup)
 notify: true        # desktop notification for new commits or errors found by background checks
 sort:               # remembered sort order (absent = default order)
   column: behind

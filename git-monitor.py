@@ -42,7 +42,7 @@ HEADER = """\
 #   root:  folder containing your git repos (~ is allowed)
 #   depth: folder levels below root to search for repos (default 3)
 #   refresh_minutes: re-read the local status of all repos this often (default 5, 0 = off)
-#   fetch_minutes:   fetch the ticked repos this often (default 30, 0 = off)
+#   fetch_minutes:   fetch the ticked repos this often (default 30, 0 = off, also at startup)
 #   notify: desktop notification when a background check finds new commits or errors (default true)
 # The rest is kept by the app: repos = cached list (refresh with "Rescan folders"),
 # selected = repos ticked for syncing, scanned_root = the root that "repos" was built from,
@@ -1254,8 +1254,10 @@ def main():
   bar.addStretch()
   show()
   save()
-  # local only (fetching happens on request and on the fetch timer); notifies about ticked repos behind or ahead
-  run(refresh, repos, lambda res: apply_rows(res, startup=True))
+  # fetch the ticked repos (unless fetch_minutes is 0), read the local status of the others; notifies about
+  # ticked repos behind or ahead
+  ticked = set(chosen()) if fetch_minutes > 0 else set()
+  run(lambda p: fetch(p) if p in ticked else refresh(p), repos, lambda res: apply_rows(res, startup=True))
   if not (tray and "--hidden" in sys.argv[1:]):  # --hidden (used by autostart): no window, only the tray icon
     win.show()
   if tray:

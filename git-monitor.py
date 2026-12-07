@@ -2,6 +2,8 @@
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
 VERSION = "1.02a"
+import glob
+import hashlib
 import itertools
 import os
 import shutil
@@ -17,13 +19,13 @@ if os.name == "nt":
 
 import yaml  # pip install pyyaml
 try:  # pip install pyside6
-  from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+  from PySide6.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
   from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
   from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
                                  QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
                                  QTreeWidgetItem, QVBoxLayout, QWidget)
 except ImportError:  # PySide2 (Qt 5.15), for distributions without a PySide6 package (Ubuntu 24.04, Mint 22)
-  from PySide2.QtCore import QEvent, QObject, QSize, Qt, QTimer, Signal
+  from PySide2.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
   from PySide2.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
   from PySide2.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
                                  QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
@@ -110,10 +112,10 @@ def desktop_quote(arg):
   return f'"{arg}"'
 
 
-# Windows names a startup entry after the FileDescription of the program it runs, which for pythonw.exe
-# is "Python". So autostart runs GitMonitor.exe instead: a copy of the venv launcher that comes with
-# Python (it starts pythonw.exe from the "home" folder in the pyvenv.cfg next to it or one folder up),
-# with its version info rewritten to name GitMonitor.
+# Windows names a program (startup apps, tray icon settings, Task Manager) after the FileDescription and icon
+# of its exe, which for pythonw.exe are "Python" and the Python logo. So GitMonitor runs as GitMonitor.exe: a
+# copy of pythonw.exe with its version info and icon replaced, plus the Python DLLs it needs. A pyvenv.cfg
+# next to it (or one folder up, in a virtual environment) points it to the standard library.
 LAUNCHER_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or CONFIG_DIR, APP)
 
 
@@ -145,6 +147,11 @@ def launcher_path():
   return exe, f"home = {sys.base_prefix}\ninclude-system-site-packages = true\n"
 
 
+def launcher_dlls():
+  """The DLLs pythonw.exe needs from its own folder (python3XX.dll, python3.dll, vcruntime140*.dll)."""
+  return [p for pattern in ("python3*.dll", "vcruntime140*.dll") for p in glob.glob(os.path.join(sys.base_prefix, pattern))]
+
+
 def version_resource():
   """VS_VERSIONINFO resource that names the program GitMonitor."""
   def block(key, value=b"", text=False, children=()):
@@ -169,62 +176,112 @@ def version_resource():
     block("VarFileInfo", text=True, children=[block("Translation", struct.pack("<2H", 0x409, 1200))])])
 
 
+def icon_images():
+  """GitMonitor's icon as PNG images (Windows accepts PNG in icon resources), smallest first."""
+  images = []
+  for size in (16, 24, 32, 48, 64):
+    data = QByteArray()
+    buf = QBuffer(data)
+    buf.open(QBuffer.OpenModeFlag.WriteOnly)
+    glyph("#2e9e4f").pixmap(size, size).save(buf, "PNG")
+    images.append((size, bytes(data)))
+  return images
+
+
 def make_launcher():
-  """Create GitMonitor.exe (and its pyvenv.cfg) when needed; returns its path. Raises OSError on failure."""
+  """Create or update GitMonitor.exe, its DLLs (and its pyvenv.cfg) when needed; returns its path.
+  Raises OSError on failure, eg. when the files are in use by a running GitMonitor.exe."""
   exe, cfg = launcher_path()
+  folder = os.path.dirname(exe)
+  os.makedirs(folder, exist_ok=True)
   if cfg is not None:
-    cfg_file = os.path.join(os.path.dirname(exe), "pyvenv.cfg")
+    cfg_file = os.path.join(folder, "pyvenv.cfg")
     try:
       with open(cfg_file, encoding="utf-8") as f:
         current = f.read()
     except OSError:
       current = None
     if current != cfg:
-      os.makedirs(os.path.dirname(exe), exist_ok=True)
       with open(cfg_file, "w", encoding="utf-8") as f:
         f.write(cfg)
-  if not os.path.exists(exe):
-    # The venv launcher for windowed scripts: venvwlauncher.exe since Python 3.13, pythonw.exe before
-    nt_dir = os.path.join(sys.base_prefix, "Lib", "venv", "scripts", "nt")
-    src = next((p for p in (os.path.join(nt_dir, n) for n in ("venvwlauncher.exe", "pythonw.exe"))
-                if os.path.exists(p)), None)
-    if src is None:
-      raise FileNotFoundError(f"No venv launcher (venvwlauncher.exe or pythonw.exe) in {nt_dir}")
-    data = version_resource()
-    tmp = exe + ".tmp"
-    shutil.copyfile(src, tmp)
+  dlls = launcher_dlls()
+  if cfg is not None:  # own folder: drop DLLs of an earlier Python version
+    names = {os.path.basename(p).lower() for p in dlls}
+    for p in glob.glob(os.path.join(folder, "python3*.dll")) + glob.glob(os.path.join(folder, "vcruntime140*.dll")):
+      if os.path.basename(p).lower() not in names:
+        os.remove(p)
+  for src in dlls:  # copied with their timestamps: a changed size or time means Python was updated
+    dst = os.path.join(folder, os.path.basename(src))
+    st = os.stat(src)
     try:
-      kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-      kernel32.BeginUpdateResourceW.restype = ctypes.c_void_p
-      kernel32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
-      kernel32.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort,
-                                           ctypes.c_char_p, ctypes.c_uint]
-      kernel32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_int]
-      h = kernel32.BeginUpdateResourceW(tmp, False)
-      # RT_VERSION (16), resource 1, English (US): replaces the launcher's own version info
-      if not (h and kernel32.UpdateResourceW(h, 16, 1, 0x409, data, len(data))
-              and kernel32.EndUpdateResourceW(h, False)):
-        raise ctypes.WinError(ctypes.get_last_error())
-      os.replace(tmp, exe)
-    except BaseException:
-      os.remove(tmp)
-      raise
+      dt = os.stat(dst)
+      if (dt.st_size, dt.st_mtime_ns) == (st.st_size, st.st_mtime_ns):
+        continue
+    except OSError:
+      pass
+    shutil.copy2(src, dst)
+  # The exe is changed after copying: a stamp file records what it was made from
+  src = os.path.join(sys.base_prefix, "pythonw.exe")
+  st = os.stat(src)
+  data = version_resource()
+  icons = icon_images()
+  stamp = (f"{src}|{st.st_size}|{st.st_mtime_ns}|{VERSION}|"
+           f"{hashlib.sha1(b''.join(png for _, png in icons)).hexdigest()}\n")
+  stamp_file = os.path.join(folder, APP + ".stamp")
+  try:
+    with open(stamp_file, encoding="utf-8") as f:
+      if f.read() == stamp and os.path.exists(exe):
+        return exe
+  except OSError:
+    pass
+  tmp = exe + ".tmp"
+  shutil.copyfile(src, tmp)
+  try:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.BeginUpdateResourceW.restype = ctypes.c_void_p
+    kernel32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+    kernel32.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort,
+                                         ctypes.c_char_p, ctypes.c_uint]
+    kernel32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    h = kernel32.BeginUpdateResourceW(tmp, False)
+    if not h:
+      raise ctypes.WinError(ctypes.get_last_error())
+    # Resources in English (US), as in pythonw.exe: RT_VERSION (16) 1 replaces its version info;
+    # RT_GROUP_ICON (14) 1 (the program icon) lists the RT_ICON (3) images 1..n, which replace Python's.
+    # Python's other images (pythonw.exe has 12) stay unused: deleting a resource that isn't there would
+    # make the whole update fail, and their IDs differ between Python versions.
+    ok = kernel32.UpdateResourceW(h, 16, 1, 0x409, data, len(data))
+    group = struct.pack("<3H", 0, 1, len(icons))
+    for i, (size, png) in enumerate(icons, 1):
+      ok = ok and kernel32.UpdateResourceW(h, 3, i, 0x409, png, len(png))
+      group += struct.pack("<4B2HIH", size % 256, size % 256, 0, 0, 1, 32, len(png), i)
+    ok = ok and kernel32.UpdateResourceW(h, 14, 1, 0x409, group, len(group))
+    if not (kernel32.EndUpdateResourceW(h, not ok) and ok):
+      raise ctypes.WinError(ctypes.get_last_error())
+    os.replace(tmp, exe)
+  except BaseException:
+    os.remove(tmp)
+    raise
+  with open(stamp_file, "w", encoding="utf-8") as f:
+    f.write(stamp)
   return exe
 
 
-def remove_launcher():
-  exe, cfg = launcher_path()
-  files = [exe] + ([os.path.join(os.path.dirname(exe), "pyvenv.cfg")] if cfg is not None else [])
-  for path in files:
-    try:
-      os.remove(path)
-    except OSError:  # missing, or in use because this instance was started with it
-      pass
-  if cfg is not None:
-    try:
-      os.rmdir(os.path.dirname(exe))
-    except OSError:
-      pass
+def relaunch():
+  """Windows: restart this script as GitMonitor.exe when started otherwise (eg. with python.exe), so that
+  Windows shows it as GitMonitor. Returns the new process (this one should wait for it and exit), or None.
+  Skipped with --no-relaunch, under a debugger (the new process would run without it), or when GitMonitor.exe
+  can't be made."""
+  if (not WINDOWS or "--no-relaunch" in sys.argv[1:] or sys.gettrace()
+      or any(m in sys.modules for m in ("debugpy", "pydevd"))):
+    return None
+  try:
+    exe = make_launcher()
+    if os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(exe):
+      return None
+    return subprocess.Popen([exe, os.path.abspath(__file__), *sys.argv[1:]], close_fds=True)
+  except OSError:
+    return None
 
 
 def autostart_command():
@@ -273,7 +330,6 @@ def set_autostart(on):
         winreg.DeleteValue(k, APP)
       except FileNotFoundError:
         pass
-      remove_launcher()
 
 
 def attempt(repo, *args):
@@ -612,6 +668,15 @@ def main():
   app.setApplicationName(APP)
   if WINDOWS:
     register_app_id(glyph("#2e9e4f"))
+    proc = relaunch()
+    if proc:
+      # Wait for it instead of exiting: whoever started this process (eg. VS Code) may kill all its child
+      # processes when it ends, and keeps its stop button and the exit code this way
+      try:
+        sys.exit(proc.wait())
+      except KeyboardInterrupt:
+        proc.terminate()
+        sys.exit(1)
   err = setup_git()
   if err:
     QMessageBox.critical(None, APP, err)

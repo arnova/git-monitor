@@ -63,15 +63,20 @@ that folder (3 levels deep by default) for git repos. Add `--hidden` to start it
 the window (only the tray icon), and `--taskbar` to give the window a taskbar button while it's
 open (see [Tray icon](#tray-icon)).
 
+**Windows:** GitMonitor restarts itself as `%LOCALAPPDATA%\GitMonitor\GitMonitor.exe` (when running
+from a virtual environment: `GitMonitor.exe` in its `Scripts` folder). That is a copy of Python's
+`pythonw.exe` with GitMonitor's name and icon, next to copies of the Python DLLs it needs (about 7 MB),
+so that Windows shows *GitMonitor* instead of *Python* in Task Manager, the startup apps and the
+taskbar's tray icon settings. It is updated by itself when Python or GitMonitor's version changes.
+Add `--no-relaunch` to skip this, eg. to see console output; it is also skipped under a debugger.
+
 ### Starting at login
 
 **Windows:** tick **Start with Windows** in the tray icon's right-click menu. That adds GitMonitor to
 your user's autostart list (registry: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, no admin
 rights needed); unticking removes it. At login it starts with `--hidden`, so it goes straight to the
-tray without a console window. It is started through `%LOCALAPPDATA%\GitMonitor\GitMonitor.exe`
-(when running from a virtual environment: `GitMonitor.exe` in its `Scripts` folder), a copy of the
-small launcher that comes with Python, so that Windows lists it as *GitMonitor* in Task Manager's
-startup apps instead of as *Python*. Unticking removes that file as well.
+tray without a console window. It is started through `GitMonitor.exe` (see above), so that the
+startup apps list it as *GitMonitor*.
 
 **Linux:** the menu item is called **Start at login**. It writes (or removes)
 `~/.config/autostart/git-monitor.desktop`, the freedesktop autostart entry that GNOME, KDE, XFCE,

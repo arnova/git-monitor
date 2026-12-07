@@ -554,7 +554,7 @@ def main():
     owner.winId()  # create its native window (never shown), which Windows then uses as the owner
   win = Window(owner, Qt.WindowType.Window)
   win.hide_on_minimize = owner is not None
-  win.setWindowTitle(f"{APP} {VERSION} - repos in {root_dir}" + ("" if has_tray else "  (no system tray available)"))
+  win.setWindowTitle(f"{APP} v{VERSION} by Arno van Amersfoort - Repos in {root_dir}" + ("" if has_tray else "  (no system tray available)"))
   tree = QTreeWidget()
   tree.setColumnCount(7)
   tree.setHeaderLabels(["✓", "Repo", "Branch", "Ahead", "Behind", "Dirty", "Error"])

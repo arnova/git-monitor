@@ -439,6 +439,12 @@ def status(repo, err=""):
   return (repo, os.path.basename(repo), branch, ahead, behind, dirty, err, op)
 
 
+def refresh(repo):
+  """Re-read the local status (a status run of its own; status() itself is also the last part of every action)."""
+  step(repo=repo, text="refreshing...")
+  return status(repo)
+
+
 def fetch(repo):
   step(repo=repo, text="fetching...")
   return status(repo, attempt(repo, "fetch", "--quiet"))
@@ -1128,7 +1134,7 @@ def main():
     if busy:  # run() skips it anyway; don't change the list under a running job
       return
     drop_removed()
-    run(status, repos, lambda res: apply_rows(res, keep_errors=True, quiet=quiet), quiet)
+    run(refresh, repos, lambda res: apply_rows(res, keep_errors=True, quiet=quiet), quiet)
 
   def apply_scan(res):
     for p in set(rows) - set(res[0]):
@@ -1139,7 +1145,7 @@ def main():
     save()
     show()
     if repos:
-      run(status, repos)  # local status for the new list
+      run(refresh, repos)  # local status for the new list
 
   chosen = lambda: [p for p in repos if p in selected]
   tree.itemChanged.connect(on_item_changed)
@@ -1249,7 +1255,7 @@ def main():
   show()
   save()
   # local only (fetching happens on request and on the fetch timer); notifies about ticked repos behind or ahead
-  run(status, repos, lambda res: apply_rows(res, startup=True))
+  run(refresh, repos, lambda res: apply_rows(res, startup=True))
   if not (tray and "--hidden" in sys.argv[1:]):  # --hidden (used by autostart): no window, only the tray icon
     win.show()
   if tray:

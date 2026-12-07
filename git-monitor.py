@@ -2,6 +2,7 @@
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
 VERSION = "1.02a"
+import itertools
 import os
 import shutil
 import struct
@@ -153,7 +154,8 @@ def version_resource():
       data += b"\0" * (-(6 + len(data)) % 4) + c
     return struct.pack("<3H", 6 + len(data), len(value) // 2 if text else len(value), int(text)) + data
 
-  major, minor = (int(x) for x in VERSION.split("."))
+  # leading digits of the first two parts: "1.02a" is 1.2
+  major, minor = (int("0" + "".join(itertools.takewhile(str.isdigit, x))) for x in (VERSION + ".0").split(".")[:2])
   ver = major << 16 | minor
   # VS_FIXEDFILEINFO: signature, struct version, file and product version, flags mask, flags,
   # OS (VOS_NT_WINDOWS32), type (VFT_APP), subtype, date
@@ -182,24 +184,31 @@ def make_launcher():
       with open(cfg_file, "w", encoding="utf-8") as f:
         f.write(cfg)
   if not os.path.exists(exe):
-    src = os.path.join(sys.base_prefix, "Lib", "venv", "scripts", "nt", "pythonw.exe")
+    # The venv launcher for windowed scripts: venvwlauncher.exe since Python 3.13, pythonw.exe before
+    nt_dir = os.path.join(sys.base_prefix, "Lib", "venv", "scripts", "nt")
+    src = next((p for p in (os.path.join(nt_dir, n) for n in ("venvwlauncher.exe", "pythonw.exe"))
+                if os.path.exists(p)), None)
+    if src is None:
+      raise FileNotFoundError(f"No venv launcher (venvwlauncher.exe or pythonw.exe) in {nt_dir}")
+    data = version_resource()
     tmp = exe + ".tmp"
     shutil.copyfile(src, tmp)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.BeginUpdateResourceW.restype = ctypes.c_void_p
-    kernel32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
-    kernel32.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort,
-                                         ctypes.c_char_p, ctypes.c_uint]
-    kernel32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_int]
-    data = version_resource()
-    h = kernel32.BeginUpdateResourceW(tmp, False)
-    # RT_VERSION (16), resource 1, English (US): replaces the launcher's own version info
-    if not (h and kernel32.UpdateResourceW(h, 16, 1, 0x409, data, len(data))
-            and kernel32.EndUpdateResourceW(h, False)):
-      err = ctypes.WinError(ctypes.get_last_error())
+    try:
+      kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+      kernel32.BeginUpdateResourceW.restype = ctypes.c_void_p
+      kernel32.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+      kernel32.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ushort,
+                                           ctypes.c_char_p, ctypes.c_uint]
+      kernel32.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+      h = kernel32.BeginUpdateResourceW(tmp, False)
+      # RT_VERSION (16), resource 1, English (US): replaces the launcher's own version info
+      if not (h and kernel32.UpdateResourceW(h, 16, 1, 0x409, data, len(data))
+              and kernel32.EndUpdateResourceW(h, False)):
+        raise ctypes.WinError(ctypes.get_last_error())
+      os.replace(tmp, exe)
+    except BaseException:
       os.remove(tmp)
-      raise err
-    os.replace(tmp, exe)
+      raise
   return exe
 
 

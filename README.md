@@ -115,6 +115,7 @@ the IDE, autostart uses the IDE's selected interpreter.
 | Branch | Checked-out branch |
 | Ahead / Behind | Commits ahead of / behind the upstream branch (`-` = no upstream) |
 | Dirty  | `yes` when tracked files have uncommitted changes (untracked files are ignored) |
+| Operation | While an action runs: what GitMonitor is doing to that repo (`fetching...`, `pulling...`, `pushing...`, `resetting...`, `discarding...`, `switching...`, then `done`). Otherwise the git operation left in progress in the repo, if any: `merge`, `rebase 2/5`, `cherry-pick`, `revert`, `bisect` or `am`, with `(conflicts)` when files are unmerged |
 | Error  | First line of the last git error for that repo; hover the row for the full message |
 
 Row colors:

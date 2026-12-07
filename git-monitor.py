@@ -51,7 +51,7 @@ FLAGS = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 # (git itself and Git Credential Manager's login window)
 ENV = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 PATH_ROLE = Qt.ItemDataRole.UserRole
-SORT_COLS = {1: "repo", 2: "branch", 3: "ahead", 4: "behind", 5: "dirty", 6: "error"}  # names used in the settings file
+SORT_COLS = {1: "repo", 2: "branch", 3: "ahead", 4: "behind", 5: "dirty", 6: "operation", 7: "error"}  # names used in the settings file
 
 
 class GitError(Exception):
@@ -276,6 +276,47 @@ def attempt(repo, *args):
     return str(e)
 
 
+on_step = None  # set by the GUI; called from the worker threads as on_step(repo, text)
+
+
+def step(repo, text):
+  """Tell the GUI what is being done to repo now (shown in the Operation column while the action runs)."""
+  if on_step:
+    on_step(repo, text)
+
+
+def git_state(repo):
+  """Git operation left in progress in the work tree, as git status reports it: "rebase 2/5", "merge",
+  "cherry-pick", ...; "" when there is none. Read from the files git keeps in the .git folder (no git run)."""
+  d = os.path.join(repo, ".git")
+  try:
+    if os.path.isfile(d):  # worktree or submodule: .git is a file pointing to the real folder
+      with open(d, encoding="utf-8") as f:
+        line = f.read().strip()
+      if line.startswith("gitdir:"):
+        d = os.path.join(repo, line[len("gitdir:"):].strip())  # relative to the repo, or absolute
+  except OSError:
+    return ""
+  has = lambda name: os.path.exists(os.path.join(d, name))
+
+  def progress(folder, current, last):  # " 2/5" from the step files of a rebase or am, or ""
+    try:
+      with open(os.path.join(d, folder, current)) as f1, open(os.path.join(d, folder, last)) as f2:
+        return f" {f1.read().strip()}/{f2.read().strip()}"
+    except OSError:
+      return ""
+  if has("rebase-merge"):
+    return "rebase" + progress(folder="rebase-merge", current="msgnum", last="end")
+  if has("rebase-apply"):
+    what = "rebase" if has("rebase-apply/rebasing") else "am" if has("rebase-apply/applying") else "am/rebase"
+    return what + progress(folder="rebase-apply", current="next", last="last")
+  for name, what in (("MERGE_HEAD", "merge"), ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"),
+                     ("BISECT_LOG", "bisect")):
+    if has(name):
+      return what
+  return ""
+
+
 def is_repo(path):
   return os.path.exists(os.path.join(path, ".git"))
 
@@ -299,7 +340,7 @@ def num(v):
   return int(v) if v.isdigit() else -1
 
 
-def needs(r):  # r = (path, name, branch, ahead, behind, dirty, error)
+def needs(r):  # r = (path, name, branch, ahead, behind, dirty, error, operation)
   return pos(r[3]) or pos(r[4]) or bool(r[5]) or bool(r[6])
 
 
@@ -311,12 +352,14 @@ def severity(r):
 
 
 def status(repo, err=""):
-  """Row for repo; err = error of the git command run just before, shown along with any status error."""
-  branch, ahead, behind, dirty = "?", "-", "-", ""
+  """Row for repo; err = error of the git command run just before, shown along with any status error.
+  The last field is the git operation in progress (merge, rebase, ...), with "(conflicts)" for unmerged files."""
+  branch, ahead, behind, dirty, conflicts = "?", "-", "-", "", False
+  op = git_state(repo=repo)
   try:
     out = git(repo, "status", "--porcelain=v2", "--branch", "--untracked-files=no")  # untracked files don't count
   except GitError as e:
-    return (repo, os.path.basename(repo), branch, ahead, behind, dirty, "\n".join(filter(None, (err, str(e)))))
+    return (repo, os.path.basename(repo), branch, ahead, behind, dirty, "\n".join(filter(None, (err, str(e)))), op)
   for l in out.splitlines():
     if l.startswith("# branch.head"):
       branch = l.split()[2]
@@ -325,10 +368,14 @@ def status(repo, err=""):
       ahead, behind = a[1:], b[1:]
     elif not l.startswith("#"):  # changed tracked file (staged, unstaged, renamed, conflict)
       dirty = "yes"
-  return (repo, os.path.basename(repo), branch, ahead, behind, dirty, err)
+      conflicts = conflicts or l.startswith("u ")
+  if conflicts:
+    op = f"{op} (conflicts)" if op else "conflicts"
+  return (repo, os.path.basename(repo), branch, ahead, behind, dirty, err, op)
 
 
 def fetch(repo):
+  step(repo=repo, text="fetching...")
   return status(repo, attempt(repo, "fetch", "--quiet"))
 
 
@@ -353,6 +400,7 @@ def catch_up(repo, s):
   """Update a branch that is behind: fast-forward, or after a force push on the remote, move to the new upstream
   (reset --keep refuses when uncommitted changes would be overwritten). Branches with commits of their own that
   were never on the remote are left alone: the pull fails and the error is shown."""
+  step(repo=repo, text="pulling...")
   if pos(s[3]) and remote_rewritten(repo):
     return status(repo, attempt(repo, "reset", "--keep", "--quiet", "@{u}"))
   # merge --ff-only instead of pull --ff-only: a pull.rebase setting would make pull refuse whenever there are
@@ -373,6 +421,7 @@ def reset_upstream(repo):
   untracked files are kept. Nothing is reset when the fetch fails."""
   s = fetch(repo)
   if not s[6]:
+    step(repo=repo, text="resetting...")
     s = status(repo, attempt(repo, "reset", "--hard", "--quiet", "@{u}"))
   return s
 
@@ -380,6 +429,7 @@ def reset_upstream(repo):
 def discard_changes(repo):
   """Discard staged and unstaged changes to tracked files. Newly added files are unstaged, not deleted, and
   untracked files are kept. Also ends a merge in progress."""
+  step(repo=repo, text="discarding...")
   err = attempt(repo, "reset", "--quiet") or attempt(repo, "checkout", "--quiet", "--", ".")
   return status(repo, err)
 
@@ -387,6 +437,7 @@ def discard_changes(repo):
 def push(repo):
   s = status(repo)
   if pos(s[3]) and not s[6]:
+    step(repo=repo, text="pushing...")
     s = status(repo, attempt(repo, "push", "--quiet"))
   return s
 
@@ -398,13 +449,17 @@ def sync(repo):
   if pos(s[4]) and not s[6]:
     s = catch_up(repo, s)
   if pos(s[3]) and not s[6]:
+    step(repo=repo, text="pushing...")
     s = status(repo, attempt(repo, "push", "--quiet"))
   return s
 
 
 def switcher(branch):
   """Task that switches a repo to branch (a remote-only branch gets a local tracking branch)."""
-  return lambda repo: status(repo, attempt(repo, "switch", "--quiet", branch))
+  def task(repo):
+    step(repo=repo, text="switching...")
+    return status(repo, attempt(repo, "switch", "--quiet", branch))
+  return task
 
 
 def branches(repo):
@@ -503,6 +558,7 @@ def glyph(color, count=None, fg="#ffffff"):
 class Relay(QObject):
   done = Signal(object, object)  # (results, callback); emitted from a worker, delivered on the GUI thread
   diff_failed = Signal(str)      # error of a diff tool run (these run outside the busy mechanism)
+  progress = Signal(str, str)    # (repo, step) of a running action; "" = done with that repo
 
 
 class Window(QMainWindow):
@@ -575,8 +631,10 @@ def main():
     repos = find_repos(root_dir, depth)
   if "selected" not in cfg:
     selected = set(repos)  # nothing chosen yet: everything selected
-  blank = lambda p: (p, os.path.basename(p), "...", "", "", "", "")
+  blank = lambda p: (p, os.path.basename(p), "...", "", "", "", "", "")
   rows = {p: blank(p) for p in repos}
+  active = {}   # repo -> what the running action is doing to it ("pulling...", "done"), shown in the Operation column
+  item_of = {}  # repo -> its row in the tree
   busy = False
   fitted = False  # window sized to its contents once the first status is in
   sort_cfg = cfg.get("sort") if isinstance(cfg.get("sort"), dict) else {}
@@ -595,10 +653,10 @@ def main():
   win.hide_on_minimize = owner is not None
   win.setWindowTitle(f"{APP} v{VERSION} by Arno van Amersfoort - Repos in {root_dir}" + ("" if has_tray else "  (no system tray available)"))
   tree = QTreeWidget()
-  tree.setColumnCount(7)
-  tree.setHeaderLabels(["✓", "Repo", "Branch", "Ahead", "Behind", "Dirty", "Error"])
+  tree.setColumnCount(8)
+  tree.setHeaderLabels(["✓", "Repo", "Branch", "Ahead", "Behind", "Dirty", "Operation", "Error"])
   tree.headerItem().setToolTip(0, "Tick / untick all")
-  for c in range(1, 7):
+  for c in range(1, 8):
     tree.headerItem().setToolTip(c, "Click to sort (ascending, descending, default)")
   tree.setRootIsDecorated(False)
   tree.setUniformRowHeights(True)
@@ -607,7 +665,7 @@ def main():
   tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
   # Solid blue selection: the default highlight is a faint overlay that the red/green rows hide
   tree.setStyleSheet("QTreeWidget::item:selected { background-color: #0078d7; color: #ffffff; }")
-  for c, w in enumerate((40, 320, 120, 60, 60, 50)):
+  for c, w in enumerate((40, 320, 120, 60, 60, 50, 90)):
     tree.setColumnWidth(c, w)
   header = tree.header()
   header.setSectionsClickable(True)
@@ -630,7 +688,9 @@ def main():
   check = lambda p: Qt.CheckState.Checked if p in selected else Qt.CheckState.Unchecked
   items = lambda: [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
   keys = {1: lambda r: rel(r[0]).lower(), 2: lambda r: r[2].lower(),
-          3: lambda r: num(r[3]), 4: lambda r: num(r[4]), 5: lambda r: r[5], 6: lambda r: r[6].lower()}
+          3: lambda r: num(r[3]), 4: lambda r: num(r[4]), 5: lambda r: r[5], 6: lambda r: operation(r).lower(),
+          7: lambda r: r[6].lower()}
+  operation = lambda r: active.get(r[0]) or r[7]  # GitMonitor's own step while it runs, else git's operation
 
   def summary():
     n = sum(1 for r in rows.values() if needs(r))
@@ -675,18 +735,20 @@ def main():
     scroll = tree.verticalScrollBar().value()
     tree.blockSignals(True)
     tree.clear()
+    item_of.clear()
     for r in sorted_rows():
-      it = QTreeWidgetItem(["", rel(r[0]), *r[2:6], headline(r[6])])
+      it = QTreeWidgetItem(["", rel(r[0]), *r[2:6], operation(r), headline(r[6])])
       it.setData(0, PATH_ROLE, r[0])
+      item_of[r[0]] = it
       it.setCheckState(0, check(r[0]))
       if r[6]:
-        for c in range(7):
+        for c in range(8):
           it.setToolTip(c, r[6])
       # Most serious first: red = error or diverged (ahead and behind), orange = ahead or behind (Sync fixes it),
       # yellow = only uncommitted changes, green = in sync and clean, uncolored = no upstream or still reading
       bg = {3: error_bg, 2: unsynced_bg, 1: dirty_bg}.get(severity(r), synced_bg if r[3] == r[4] == "0" else None)
       if bg:
-        for c in range(7):
+        for c in range(8):
           it.setBackground(c, bg)
           it.setForeground(c, row_fg)
       tree.addTopLevelItem(it)
@@ -861,8 +923,20 @@ def main():
   def finished(res, apply):
     nonlocal busy
     busy = False
+    active.clear()  # the redraw by apply shows git's own operation again
     apply(res)
 
+  def on_progress(p, text):
+    """A step of the running action (from a worker thread): update that row's Operation cell only."""
+    if not text and p not in active:  # done with a repo that needed no step (e.g. push with nothing to push)
+      return
+    active[p] = text or "done"
+    if p in item_of:
+      item_of[p].setText(6, active[p])
+
+  global on_step
+  on_step = relay.progress.emit
+  relay.progress.connect(on_progress)
   relay.done.connect(finished)
   relay.diff_failed.connect(lambda e: QMessageBox.warning(win, "Diff tool", e))
 
@@ -878,22 +952,29 @@ def main():
     busy = True
     info.setText("Working...")
 
+    def task(p):
+      r = fn(p)
+      step(repo=p, text="")  # "done" until the whole action is finished and the rows are redrawn
+      return r
+
     def work():
       try:
         with ThreadPoolExecutor(4) as ex:
-          res = list(ex.map(fn, targets))
+          res = list(ex.map(task, targets))
         relay.done.emit(res, apply or apply_rows)
       except Exception as err:
-        relay.done.emit(err, lambda e: info.setText(f"Error: {e}"))
+        relay.done.emit(err, lambda e: (show(), info.setText(f"Error: {e}")))
     threading.Thread(target=work, daemon=True).start()
 
   def fit_window():
     """Size columns to their contents and the window so that all columns and rows fit (within the screen)."""
-    for c in range(6):
+    for c in range(7):
       tree.resizeColumnToContents(c)
+    # Operation column: also room for the steps an action shows later (its cells change without a resize)
+    tree.setColumnWidth(6, max(tree.columnWidth(6), tree.fontMetrics().horizontalAdvance("discarding...") + 16))
     # Error column: as wide as its longest line, but long messages are cut (the tooltip shows them in full)
-    err_w = min(max(tree.sizeHintForColumn(6), header.sectionSizeHint(6)), 400)
-    want = QSize(sum(tree.columnWidth(c) for c in range(6)) + err_w + tree.verticalScrollBar().sizeHint().width()
+    err_w = min(max(tree.sizeHintForColumn(7), header.sectionSizeHint(7)), 400)
+    want = QSize(sum(tree.columnWidth(c) for c in range(7)) + err_w + tree.verticalScrollBar().sizeHint().width()
                  + 2 * tree.frameWidth(),
                  header.height() + tree.topLevelItemCount() * max(tree.sizeHintForRow(0), 1)
                  + 2 * tree.frameWidth())
@@ -923,7 +1004,7 @@ def main():
     for r in res:
       old = rows.get(r[0])
       if keep_errors and old and old[6] and not r[6]:
-        r = r[:6] + (old[6],)
+        r = r[:6] + (old[6],) + r[7:]
       rows[r[0]] = r
     show()
     if not fitted and win.isVisible():  # hidden in the tray: show_window() sizes it later

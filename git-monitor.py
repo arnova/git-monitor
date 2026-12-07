@@ -1,7 +1,7 @@
 """GitMonitor: show sync status of all git repos under a folder.
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
-VERSION = "1.02a"
+VERSION = "1.03"
 import glob
 import hashlib
 import itertools

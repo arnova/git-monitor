@@ -186,8 +186,21 @@ While GitMonitor runs (also when it's minimized to the tray), it:
 - fetches the ticked repos every 30 minutes.
 
 Both intervals can be changed in the settings file (`refresh_minutes`, `fetch_minutes`; 0 turns a
-check off). When a background check finds a ticked repo that became unsynced, or a repo that newly
-fails, you get a tray notification. Background checks never pull, push or switch branches.
+check off). Background checks never pull, push or switch branches.
+
+When a background check finds new incoming or outgoing commits in a ticked repo (also when it was
+already behind or ahead), or a repo that newly fails, you get a desktop notification (a Windows
+notification, or a desktop notification on Linux): one for all of them, a line per repo (by name).
+When they don't all fit (Windows allows 255 characters), it lists the first ones and "...and N
+more". At startup you get one for the ticked repos that are behind or ahead (as of their last
+fetch). On Linux without a system tray,
+`notify-send` is used for this (package `libnotify-bin` or `libnotify`). Turn notifications off with
+`notify: false` in the settings file. Uncommitted changes don't trigger a notification.
+
+On Windows, GitMonitor registers its name and icon for notifications at every start (registry:
+`HKCU\Software\Classes\AppUserModelId\GitMonitor.GitMonitor`, icon:
+`%LOCALAPPDATA%\GitMonitor\GitMonitor.png`, no admin rights needed); without that, Windows shows
+"GitMonitor.GitMonitor" as the sender.
 
 ## Tray icon
 
@@ -233,6 +246,7 @@ root: D:\GIT        # folder containing your repos (~ allowed, e.g. ~/git)
 depth: 3            # folder levels below root to search
 refresh_minutes: 5  # local status check interval (0 = off)
 fetch_minutes: 30   # background fetch interval for ticked repos (0 = off)
+notify: true        # desktop notification for new commits or errors found by background checks
 sort:               # remembered sort order (absent = default order)
   column: behind
   descending: true
@@ -241,5 +255,5 @@ repos: [...]        # cached repo list; refreshed by "Rescan folders"
 selected: [...]     # ticked repos
 ```
 
-You can edit `root`, `depth` and the intervals by hand, but only while GitMonitor is closed, because it rewrites
+You can edit `root`, `depth`, the intervals and `notify` by hand, but only while GitMonitor is closed, because it rewrites
 the file (comments are not kept).

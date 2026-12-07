@@ -40,6 +40,7 @@ HEADER = """\
 #   depth: folder levels below root to search for repos (default 3)
 #   refresh_minutes: re-read the local status of all repos this often (default 5, 0 = off)
 #   fetch_minutes:   fetch the ticked repos this often (default 30, 0 = off)
+#   notify: desktop notification when a background check finds new commits or errors (default true)
 # The rest is kept by the app: repos = cached list (refresh with "Rescan folders"),
 # selected = repos ticked for syncing, scanned_root = the root that "repos" was built from,
 # sort = column the list is sorted on (absent: repos needing attention first).
@@ -113,6 +114,25 @@ def desktop_quote(arg):
 # Python (it starts pythonw.exe from the "home" folder in the pyvenv.cfg next to it or one folder up),
 # with its version info rewritten to name GitMonitor.
 LAUNCHER_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or CONFIG_DIR, APP)
+
+
+# Own app ID (AppUserModelID), so Windows shows GitMonitor's icon in the taskbar instead of pythonw.exe's.
+# Registered with a name and icon: otherwise notifications show the bare ID ("GitMonitor.GitMonitor") as sender.
+APP_ID = f"{APP}.{APP}"
+APP_ID_KEY = rf"Software\Classes\AppUserModelId\{APP_ID}"
+
+
+def register_app_id(icon):
+  """Register the app ID's display name and icon (as a PNG next to the launcher) for Windows notifications."""
+  png = os.path.join(LAUNCHER_DIR, APP + ".png")
+  try:
+    os.makedirs(LAUNCHER_DIR, exist_ok=True)
+    icon.pixmap(64, 64).save(png, "PNG")
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, APP_ID_KEY, 0, winreg.KEY_SET_VALUE) as k:
+      winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, APP)
+      winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, png)
+  except OSError:
+    pass
 
 
 def launcher_path():
@@ -434,6 +454,22 @@ def open_diff(repo, tool_args):
   return f"git difftool: {err}" if r.returncode and err else ""  # some tools exit non-zero when files differ
 
 
+# Windows cuts the text of a tray notification off at 255 characters
+NOTIFY_CHARS = 255 if WINDOWS else 1000
+NOTIFY_LINES = 8
+
+
+def fit_lines(lines):
+  """Notification text: as many lines as fit (at most NOTIFY_LINES and NOTIFY_CHARS characters), then
+  "...and N more" for the rest. A single line that is too long by itself is cut off."""
+  for n in range(min(len(lines), NOTIFY_LINES), 0, -1):
+    more = len(lines) - n
+    text = "\n".join(lines[:n] + ([f"...and {more} more"] if more else []))
+    if len(text) <= NOTIFY_CHARS:
+      return text
+  return text[:NOTIFY_CHARS - 3] + "..."
+
+
 def glyph(color, count=None, fg="#ffffff"):
   """Circle with "git", or with a count: rounded square with a small "git" above that number; fg = text color."""
   pm = QPixmap(64, 64)
@@ -504,11 +540,13 @@ def main():
     # Own app ID: otherwise Windows groups the window under pythonw.exe and shows the Python icon in the
     # taskbar instead of the window icon. Must be set before any window is created.
     try:
-      ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{APP}.{APP}")
+      ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
     except (AttributeError, OSError):
       pass
   app = QApplication(sys.argv)
   app.setApplicationName(APP)
+  if WINDOWS:
+    register_app_id(glyph("#2e9e4f"))
   err = setup_git()
   if err:
     QMessageBox.critical(None, APP, err)
@@ -520,6 +558,7 @@ def main():
   depth = int(cfg.get("depth", 3))
   minutes = lambda key, default: (lambda v: int(v) if v.is_integer() else v)(float(cfg.get(key, default)))
   refresh_minutes, fetch_minutes = minutes("refresh_minutes", 5), minutes("fetch_minutes", 30)
+  notify_on = cfg.get("notify", True) is not False
   root_cfg = cfg.get("root")
   if not root_cfg:  # nothing configured yet: ask once
     root_cfg = QFileDialog.getExistingDirectory(None, "Folder containing your git repos")
@@ -613,6 +652,18 @@ def main():
     else:
       tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Warning)
 
+  def notify(title, text):
+    """Desktop notification: a tray message (a toast on Windows, a freedesktop notification on Linux), or
+    notify-send on Linux when there is no tray (e.g. GNOME without the AppIndicator extension)."""
+    if tray:
+      tray.showMessage(title, text, QSystemTrayIcon.MessageIcon.Information)
+    elif not WINDOWS and shutil.which("notify-send"):
+      try:
+        subprocess.Popen(["notify-send", "--app-name", APP, title, text],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+      except OSError:
+        pass
+
   def sorted_rows():
     rs = sorted(rows.values(), key=keys[1])  # by name; the sorts below are stable, so this breaks ties
     if sort_col is None:
@@ -648,7 +699,8 @@ def main():
     summary()
 
   def save():
-    data = {"root": root_cfg, "depth": depth, "refresh_minutes": refresh_minutes, "fetch_minutes": fetch_minutes}
+    data = {"root": root_cfg, "depth": depth, "refresh_minutes": refresh_minutes, "fetch_minutes": fetch_minutes,
+            "notify": notify_on}
     if sort_col is not None:
       data["sort"] = {"column": SORT_COLS[sort_col], "descending": sort_desc}
     data.update({"scanned_root": root_dir, "repos": repos, "selected": sorted(selected)})
@@ -861,14 +913,13 @@ def main():
     win.move(max(screen.left(), min(geo.left(), screen.right() + 1 - geo.width())),
              max(screen.top(), min(geo.top(), screen.bottom() + 1 - geo.height())))
 
-  def unsynced():
-    return {p for p in repos if p in selected and (pos(rows[p][3]) or pos(rows[p][4]))}
-
-  def apply_rows(res, keep_errors=False, quiet=False):
+  def apply_rows(res, keep_errors=False, quiet=False, startup=False):
     """keep_errors: a local status refresh keeps the error of the last fetch/pull/push/switch.
-    quiet: timer run; instead of an error popup, a tray notification for repos that became unsynced or failed."""
+    quiet: timer run; instead of an error popup, a notification (setting notify) for ticked repos with new
+    incoming or outgoing commits and for repos that newly fail.
+    startup: first status run; errors pop up as usual, plus a notification for ticked repos behind or ahead."""
     nonlocal fitted
-    before, failed_before = unsynced(), {p for p, r in rows.items() if r[6]}
+    before, failed_before = dict(rows), {p for p, r in rows.items() if r[6]}
     for r in res:
       old = rows.get(r[0])
       if keep_errors and old and old[6] and not r[6]:
@@ -880,13 +931,24 @@ def main():
       fit_window()
     if not quiet:
       report([r for r in res if r[6]])
+      if not startup:
+        return
+      res = [r for r in res if not r[6]]  # errors were just reported
+    if not notify_on:
       return
-    news = [f"{rel(p)}: unsynced" for p in sorted(unsynced() - before)]
-    news += [f"{rel(r[0])}: {headline(r[6])}" for r in res if r[6] and r[0] not in failed_before]
-    if news and tray:
-      title = f"{len(news)} repo{'s' if len(news) > 1 else ''} need{'' if len(news) > 1 else 's'} attention"
-      tray.showMessage(title, "\n".join(news[:8]) + ("\n..." if len(news) > 8 else ""),
-                       QSystemTrayIcon.MessageIcon.Information)
+    # new commits since the last check; an unknown count ("..." at start, "-" after an error) counts as 0
+    known = lambda r, i: max(num(r[i]), 0) if r else 0
+    news = []
+    for p in chosen():
+      old, new = before.get(p), rows[p]
+      counts = [(known(new, i) - known(old, i), what) for i, what in ((4, "incoming"), (3, "outgoing"))]
+      parts = [f"{n} {'' if startup else 'new '}{what}" for n, what in counts if n > 0]
+      if parts:
+        news.append(f"{new[1]}: {', '.join(parts)}")
+    news += [f"{r[1]}: {headline(r[6])}" for r in res if r[6] and r[0] not in failed_before]
+    if news:
+      title = f"{len(news)} repo{'s' if len(news) > 1 else ''} with {'changes' if startup else 'new changes'}"
+      notify(title, fit_lines(news))
 
   def drop_removed():
     """Forget repos whose folder was deleted while the app runs."""
@@ -1021,7 +1083,8 @@ def main():
   bar.addStretch()
   show()
   save()
-  run(status, repos)  # local only; fetching happens on request and on the fetch timer
+  # local only (fetching happens on request and on the fetch timer); notifies about ticked repos behind or ahead
+  run(status, repos, lambda res: apply_rows(res, startup=True))
   if not (tray and "--hidden" in sys.argv[1:]):  # --hidden (used by autostart): no window, only the tray icon
     win.show()
   if tray:

@@ -154,7 +154,8 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
 - **Open in diff tool**: show the uncommitted changes (staged and unstaged, against the last
   commit) as a folder compare, one window per repo; repos without changes are skipped. Uses git's
   `diff.tool` setting when set, otherwise WinMerge or Meld when installed. Files you change and save
-  on the working-tree side are copied back into the repo when you close the tool.
+  on the working-tree side are copied back into the repo when you close the tool. Double-clicking a
+  repo (outside the ✓ column) does the same for that repo.
 - **Reset to upstream**: fetch, then `git reset --hard` to the upstream branch, discarding local
   commits and uncommitted changes to tracked files (untracked files are kept). Always asks first,
   listing what each repo would lose; if the fetch fails, nothing is reset.

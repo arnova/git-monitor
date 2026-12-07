@@ -1137,6 +1137,8 @@ def main():
   tree.itemChanged.connect(on_item_changed)
   header.sectionClicked.connect(on_header_click)
   tree.customContextMenuRequested.connect(on_context_menu)
+  # double-click on a repo = "Open in diff tool"; not on the ✓ column, where fast clicking toggles the tick
+  tree.itemDoubleClicked.connect(lambda it, col: show_diffs([it.data(0, PATH_ROLE)]) if col else None)
 
   # Tray and window icon, colored like the rows: a square in the color of the most serious problem among the
   # selected repos (red = error/diverged, orange = ahead/behind, yellow = only uncommitted changes) with the

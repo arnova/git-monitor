@@ -568,6 +568,14 @@ def open_diff(repo, tool_args):
   """Show the uncommitted changes (staged and unstaged, against HEAD) of repo as a folder compare in the diff tool.
   Waits until the tool is closed; files changed and saved on the working-tree side are copied back by git.
   Returns an error message, or "" when it worked."""
+  # git status can list files whose content git sees as unchanged (e.g. only CRLF line endings with
+  # core.autocrlf): difftool then has nothing to show and exits silently
+  r = subprocess.run(["git", "-C", repo, "diff", "--quiet", "HEAD"],
+                     capture_output=True, text=True, env=ENV, creationflags=FLAGS)
+  if r.returncode == 0:
+    return ("Nothing to compare: git lists uncommitted changes, but their content is the same as the last commit "
+            "(e.g. only line endings or file timestamps differ).\n\"git add --renormalize .\" or reverting the "
+            "files clears them.")
   r = subprocess.run(["git", "-C", repo, *tool_args, "difftool", "--dir-diff", "--no-prompt", "HEAD"],
                      capture_output=True, text=True, env=ENV, creationflags=FLAGS)
   err = "\n".join(l for l in r.stderr.strip().splitlines() if not l.startswith("hint:"))

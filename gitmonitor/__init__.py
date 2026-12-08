@@ -2,7 +2,7 @@
 import os
 
 APP = "GitMonitor"
-VERSION = "1.03"
+VERSION = "1.04"
 WINDOWS = os.name == "nt"
 
 # Settings folder: %APPDATA% on Windows, $XDG_CONFIG_HOME (normally ~/.config) elsewhere

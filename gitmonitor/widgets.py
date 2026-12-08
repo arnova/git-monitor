@@ -55,6 +55,7 @@ class Relay(QObject):
   done = Signal(object, object)  # (results, callback); emitted from a worker, delivered on the GUI thread
   diff_failed = Signal(str)      # error of a diff tool run (these run outside the busy mechanism)
   progress = Signal(str, str)    # (repo, step) of a running action; "" = done with that repo
+  row_done = Signal(object, bool)  # (new row, keep_errors) of a repo the running action is done with
 
 
 class Window(QMainWindow):

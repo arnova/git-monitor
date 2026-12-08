@@ -115,6 +115,7 @@ def main():
   active = {}   # repo -> what the running action is doing to it ("pulling...", "done"), shown in the Status column
   item_of = {}  # repo -> its row in the tree
   busy = False
+  rows_before = {}  # rows from before the running action (apply_rows compares the new rows with these)
   fitted = False  # window sized to its contents once the first status is in (before that: to the repo names)
   sort_cfg = cfg.get("sort") if isinstance(cfg.get("sort"), dict) else {}
   sort_name = OLD_SORT_COLS.get(sort_cfg.get("column"), sort_cfg.get("column"))
@@ -215,6 +216,18 @@ def main():
       return sorted(rs, key=lambda r: not needs(r))
     return sorted(rs, key=keys[sort_col], reverse=sort_desc)
 
+  def fill(it, r):
+    """Text, tooltip and color of a row's cells (also to update a row in place while an action runs)."""
+    for c, text in enumerate(["", rel(r[0]), *r[2:6], status(r)]):
+      it.setText(c, text)
+      it.setToolTip(c, r[6])  # the full error message ("" = no tooltip)
+    # Most serious first: red = error or diverged (ahead and behind), orange = ahead or behind (Sync fixes it),
+    # yellow = only uncommitted changes, green = in sync and clean, uncolored = no upstream or still reading
+    bg = {3: error_bg, 2: unsynced_bg, 1: dirty_bg}.get(severity(r), synced_bg if r[3] == r[4] == "0" else None)
+    for c in range(7):
+      it.setData(c, Qt.ItemDataRole.BackgroundRole, bg)  # None = the default color
+      it.setData(c, Qt.ItemDataRole.ForegroundRole, row_fg if bg else None)
+
   def show():
     keep = {it.data(0, PATH_ROLE) for it in tree.selectedItems()}
     scroll = tree.verticalScrollBar().value()
@@ -222,20 +235,11 @@ def main():
     tree.clear()
     item_of.clear()
     for r in sorted_rows():
-      it = QTreeWidgetItem(["", rel(r[0]), *r[2:6], status(r)])
+      it = QTreeWidgetItem()
       it.setData(0, PATH_ROLE, r[0])
       item_of[r[0]] = it
       it.setCheckState(0, check(r[0]))
-      if r[6]:
-        for c in range(7):
-          it.setToolTip(c, r[6])
-      # Most serious first: red = error or diverged (ahead and behind), orange = ahead or behind (Sync fixes it),
-      # yellow = only uncommitted changes, green = in sync and clean, uncolored = no upstream or still reading
-      bg = {3: error_bg, 2: unsynced_bg, 1: dirty_bg}.get(severity(r), synced_bg if r[3] == r[4] == "0" else None)
-      if bg:
-        for c in range(7):
-          it.setBackground(c, bg)
-          it.setForeground(c, row_fg)
+      fill(it=it, r=r)
       tree.addTopLevelItem(it)
       it.setSelected(r[0] in keep)
     tree.blockSignals(False)
@@ -485,14 +489,27 @@ def main():
     if p in item_of:
       item_of[p].setText(6, active[p])
 
+  def on_row_done(r, keep_errors):
+    """A repo the running action is done with (from a worker thread): show its new status in place right away,
+    without re-sorting (rows would jump); apply_rows sorts, reports and notifies when the whole action is done."""
+    rows[r[0]] = merged(r=r, keep_errors=keep_errors)
+    if r[0] in item_of:
+      tree.blockSignals(True)  # no itemChanged handling for this (the check state stays the same)
+      fill(it=item_of[r[0]], r=rows[r[0]])
+      tree.blockSignals(False)
+    summary()
+
   gitops.on_step = relay.progress.emit
   relay.progress.connect(on_progress)
+  relay.row_done.connect(on_row_done)
   relay.done.connect(finished)
   relay.diff_failed.connect(lambda e: QMessageBox.warning(win, "Diff tool", e))
 
-  def run(fn, targets, apply=None, quiet=False):
-    """Run fn on targets in the background; quiet = timer run: no messages, skipped when there's nothing to do."""
-    nonlocal busy
+  def run(fn, targets, apply=None, quiet=False, live=True, keep_errors=False):
+    """Run fn on targets in the background; quiet = timer run: no messages, skipped when there's nothing to do.
+    live: fn returns a status row, shown as soon as that repo is done (not for the folder scan).
+    keep_errors: a local status refresh keeps the error of the last fetch/pull/push/switch."""
+    nonlocal busy, rows_before
     if busy:
       return
     if not targets:
@@ -500,10 +517,13 @@ def main():
         info.setText("No repos selected")
       return
     busy = True
+    rows_before = dict(rows)  # apply_rows compares with these (the rows themselves change while the action runs)
     info.setText("Working...")
 
     def task(p):
       r = fn(p)
+      if live:
+        relay.row_done.emit(r, keep_errors)
       step(repo=p, text="")  # "done" until the whole action is finished and the rows are redrawn
       return r
 
@@ -545,18 +565,25 @@ def main():
     win.move(max(screen.left(), min(geo.left(), screen.right() + 1 - geo.width())),
              max(screen.top(), min(geo.top(), screen.bottom() + 1 - geo.height())))
 
+  def merged(r, keep_errors):
+    """Row r as shown: with keep_errors (a local status refresh) it keeps the error of the last
+    fetch/pull/push/switch."""
+    old = rows.get(r[0])
+    if keep_errors and old and old[6] and not r[6]:
+      return r[:6] + (old[6],) + r[7:]
+    return r
+
   def apply_rows(res, keep_errors=False, quiet=False, startup=False):
-    """keep_errors: a local status refresh keeps the error of the last fetch/pull/push/switch.
+    """Runs when the whole action is done (each row was already shown when its repo was done).
+    keep_errors: see merged().
     quiet: timer run; instead of an error popup, a notification (setting notify) for ticked repos with new
     incoming or outgoing commits and for repos that newly fail.
     startup: first status run; errors pop up as usual, plus a notification for ticked repos behind or ahead."""
     nonlocal fitted
-    before, failed_before = dict(rows), {p for p, r in rows.items() if r[6]}
+    before = rows_before  # the rows from before the action
+    failed_before = {p for p, r in before.items() if r[6]}
     for r in res:
-      old = rows.get(r[0])
-      if keep_errors and old and old[6] and not r[6]:
-        r = r[:6] + (old[6],) + r[7:]
-      rows[r[0]] = r
+      rows[r[0]] = merged(r=r, keep_errors=keep_errors)
     show()
     if not fitted and win.isVisible():  # hidden in the tray: show_window() sizes it later
       fitted = True
@@ -597,7 +624,8 @@ def main():
     if busy:  # run() skips it anyway; don't change the list under a running job
       return
     drop_removed()
-    run(refresh, repos, lambda res: apply_rows(res, keep_errors=True, quiet=quiet), quiet)
+    run(fn=refresh, targets=repos, apply=lambda res: apply_rows(res, keep_errors=True, quiet=quiet), quiet=quiet,
+        keep_errors=True)
 
   def apply_scan(res):
     for p in set(rows) - set(res[0]):
@@ -710,7 +738,8 @@ def main():
                     ("Pull selected (ff-only)", lambda: run(pull, chosen())),
                     ("Push selected", lambda: run(push, chosen())),
                     ("Fetch selected", lambda: run(fetch, chosen())),
-                    ("Rescan folders", lambda: run(lambda r: find_repos(r, depth), [root_dir], apply_scan))):
+                    ("Rescan folders", lambda: run(fn=lambda r: find_repos(r, depth), targets=[root_dir],
+                                                   apply=apply_scan, live=False))):
     b = QPushButton(text)
     b.clicked.connect(lambda _=False, cmd=cmd: cmd())
     bar.addWidget(b)

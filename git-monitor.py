@@ -432,10 +432,16 @@ def main():
       tree.setCurrentItem(it)  # right-click outside the selection selects just that row
     targets = [i.data(0, PATH_ROLE) for i in tree.selectedItems()]
     suffix = f" ({len(targets)} repos)" if len(targets) > 1 else ""
+    # Greyed out when no selected repo has anything for it (from the last status read): Push needs a repo
+    # ahead, the diff tool, Commit and Discard need uncommitted changes, Reset an upstream branch.
+    # Sync, Pull and Fetch fetch first, so they can find something new and stay available.
+    ahead = any(pos(rows[p][3]) for p in targets)
+    dirty = any(rows[p][5] for p in targets)
+    upstream = any(rows[p][3].isdigit() for p in targets)
     menu = QMenu(tree)
     menu.addAction("Sync (fetch, pull ff-only, push)" + suffix, lambda: run(sync, targets))
     menu.addAction("Pull (ff-only)" + suffix, lambda: run(pull, targets))
-    menu.addAction("Push" + suffix, lambda: run(push, targets))
+    menu.addAction("Push" + suffix, lambda: run(push, targets)).setEnabled(ahead)
     menu.addAction("Fetch" + suffix, lambda: run(fetch, targets))
     branch_menu = menu.addMenu("Switch branch" + suffix)
 
@@ -453,14 +459,12 @@ def main():
       if not common:
         branch_menu.addAction("(no branch common to all selected repos)").setEnabled(False)
     branch_menu.aboutToShow.connect(fill_branches)
-    menu.addAction("Open in diff tool" + suffix, lambda: show_diffs(targets))
-    menu.addAction("Commit..." + suffix, lambda: ask_commit(targets)).setEnabled(not busy)
+    menu.addAction("Open in diff tool" + suffix, lambda: show_diffs(targets)).setEnabled(dirty)
+    menu.addAction("Commit..." + suffix, lambda: ask_commit(targets)).setEnabled(dirty and not busy)
     menu.addSeparator()
-    menu.addAction("Reset to upstream..." + suffix, lambda: ask_reset(targets)).setEnabled(not busy)
-    menu.addAction("Discard uncommitted changes..." + suffix, lambda: ask_discard(targets)).setEnabled(not busy)
-    menu.addSeparator()
-    menu.addAction("Tick" + suffix, lambda: set_ticked(targets, True))
-    menu.addAction("Untick" + suffix, lambda: set_ticked(targets, False))
+    menu.addAction("Reset to upstream..." + suffix, lambda: ask_reset(targets)).setEnabled(upstream and not busy)
+    menu.addAction("Discard uncommitted changes..." + suffix,
+                   lambda: ask_discard(targets)).setEnabled(dirty and not busy)
     menu.exec(tree.viewport().mapToGlobal(pt))
 
   relay = Relay()

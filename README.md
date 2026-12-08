@@ -175,7 +175,11 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
 - **Discard uncommitted changes**: throw away staged and unstaged changes to tracked files. Newly
   added files are unstaged but kept, untracked files are kept, and a merge in progress is ended.
   Always asks first; this can't be undone.
-- **Tick** / **Untick** the selected rows
+
+Items that have nothing to do for the selected rows (going by the last status read) are greyed out:
+Push when no repo is ahead, Open in diff tool, Commit and Discard when no repo has uncommitted
+changes, Reset when no repo has an upstream branch. Sync, Pull and Fetch fetch first, so they are
+always available.
 
 Ticking a checkbox on a row that is part of a multi-row selection ticks or unticks all selected rows.
 

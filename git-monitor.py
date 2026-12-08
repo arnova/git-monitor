@@ -24,19 +24,19 @@ try:  # pip install pyside6
   from PySide6.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
   from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCharFormat, QTextCursor,
                               QTextFormat)
-  from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QListWidget,
-                                 QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+  from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox,
+                                 QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                  QSplitter, QSystemTrayIcon, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                  QWidget)
 except ImportError:  # PySide2 (Qt 5.15), for distributions without a PySide6 package (Ubuntu 24.04, Mint 22)
   from PySide2.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
   from PySide2.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCharFormat, QTextCursor,
                               QTextFormat)
-  from PySide2.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QListWidget,
-                                 QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+  from PySide2.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox,
+                                 QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
                                  QSplitter, QSystemTrayIcon, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                  QWidget)
-  for _cls in (QApplication, QMenu, QMessageBox):  # PySide2 only has exec_() (a plain alias crashes)
+  for _cls in (QApplication, QDialog, QMenu, QMessageBox):  # PySide2 only has exec_() (a plain alias crashes)
     _cls.exec = lambda self, *args: self.exec_(*args)
 
 # Settings folder: %APPDATA% on Windows, $XDG_CONFIG_HOME (normally ~/.config) elsewhere
@@ -51,6 +51,7 @@ HEADER = """\
 #   fetch_minutes:   fetch the ticked repos this often (default 30, 0 = off, also at startup)
 #   notify: desktop notification when a background check finds new commits or errors (default true)
 #   diff_viewer: internal (default) or external (git's diff.tool setting, else WinMerge or Meld)
+#   commit_push: "Push after commit" ticked in the Commit dialog (default true; the app keeps the last choice)
 # The rest is kept by the app: repos = cached list (refresh with "Rescan folders"),
 # selected = repos ticked for syncing, scanned_root = the root that "repos" was built from,
 # sort = column the list is sorted on (absent: repos needing attention first).
@@ -520,6 +521,19 @@ def push(repo):
   return s
 
 
+def committer(message, then_push):
+  """Action for run(): commit all changes to tracked files (git commit -a: untracked files are not added) with
+  message, then push when then_push is set and the commit worked."""
+  def commit(repo):
+    step(repo=repo, text="committing...")
+    try:
+      git_bytes(repo, "commit", "-a", "--quiet", "-F", "-", stdin=message)
+    except GitError as e:
+      return status(repo, str(e))
+    return push(repo) if then_push else status(repo)
+  return commit
+
+
 def sync(repo):
   """Fetch, catch up if behind, then push if ahead. Diverged branches stop at the (failing) pull; after a force
   push on the remote the branch is no longer ahead, so the old commits are not pushed back."""
@@ -602,12 +616,14 @@ def open_diff(repo, tool_args):
   return f"git difftool: {err}" if r.returncode and err else ""  # some tools exit non-zero when files differ
 
 
-def git_bytes(repo, *args):
-  """git output as text decoded from UTF-8 (git() uses the locale's code page, which garbles file contents)."""
+def git_bytes(repo, *args, stdin=None):
+  """git output as text decoded from UTF-8 (git() uses the locale's code page, which garbles file contents);
+  stdin = text to send to git, as UTF-8."""
   r = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=off", *args], capture_output=True,
-                     env=ENV, creationflags=FLAGS)
+                     input=None if stdin is None else stdin.encode("utf-8"), env=ENV, creationflags=FLAGS)
   if r.returncode:
-    msg = r.stderr.decode("utf-8", "replace").strip()
+    # git commit reports some failures (nothing to commit, hook output) on stdout
+    msg = r.stderr.decode("utf-8", "replace").strip() or r.stdout.decode("utf-8", "replace").strip()
     raise GitError(f"git {args[0]}: " + (msg or f"exit code {r.returncode}"))
   return r.stdout.decode("utf-8", "replace")
 
@@ -901,6 +917,19 @@ def inline_ranges(a, b):
   return ra, rb
 
 
+class MessageEdit(QPlainTextEdit):
+  """Commit message box; Ctrl+Enter calls submit (a button shortcut doesn't work: the text box takes the key)."""
+  def __init__(self, submit):
+    super().__init__()
+    self.submit = submit
+
+  def keyPressEvent(self, e):
+    if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+      self.submit()
+    else:
+      super().keyPressEvent(e)
+
+
 class DiffWindow(QWidget):
   """Internal diff viewer for one repo: its uncommitted changes to tracked files (staged and unstaged, against
   HEAD). Changed files on the left; the selected file side by side (HEAD | working tree) on the right."""
@@ -1075,6 +1104,7 @@ def main():
   minutes = lambda key, default: (lambda v: int(v) if v.is_integer() else v)(float(cfg.get(key, default)))
   refresh_minutes, fetch_minutes = minutes("refresh_minutes", 5), minutes("fetch_minutes", 30)
   notify_on = cfg.get("notify", True) is not False
+  commit_push = cfg.get("commit_push", True) is not False
   diff_viewer = str(cfg.get("diff_viewer", "internal")).strip().lower()
   external_diff = diff_viewer == "external"
   root_cfg = cfg.get("root")
@@ -1224,7 +1254,8 @@ def main():
 
   def save():
     data = {"root": root_cfg, "depth": depth, "refresh_minutes": refresh_minutes, "fetch_minutes": fetch_minutes,
-            "notify": notify_on, "diff_viewer": "external" if external_diff else "internal"}
+            "notify": notify_on, "diff_viewer": "external" if external_diff else "internal",
+            "commit_push": commit_push}
     if sort_col is not None:
       data["sort"] = {"column": SORT_COLS[sort_col], "descending": sort_desc}
     data.update({"scanned_root": root_dir, "repos": repos, "selected": sorted(selected)})
@@ -1337,6 +1368,54 @@ def main():
     info.setText(f"Opening the diff tool for {len(dirty)} repo{'' if len(dirty) == 1 else 's'}" +
                  (f" ({skipped} without uncommitted changes skipped)" if skipped else ""))
 
+  def ask_commit(targets):
+    """Commit dialog: one message for all targets with uncommitted changes; commits all changes to tracked files."""
+    nonlocal commit_push
+    dirty = [p for p in targets if rows[p][5]]
+    if not dirty:
+      info.setText("No uncommitted changes to commit")
+      return
+    dlg = QDialog(win)
+    dlg.setWindowTitle("Commit" + (f" ({len(dirty)} repos)" if len(dirty) > 1 else f" - {rel(dirty[0])}"))
+    files = QListWidget()
+    for p in dirty:
+      try:
+        changes = changed_files(p)
+      except GitError as e:
+        changes = [("!", headline(str(e)), headline(str(e)))]
+      for st, old, new in changes:
+        name = f"{old} -> {new}" if old != new else new
+        files.addItem(f"{rel(p)}:  {st}  {name}" if len(dirty) > 1 else f"{st}  {name}")
+    message = MessageEdit(lambda: commit_btn.isEnabled() and dlg.accept())
+    message.setTabChangesFocus(True)
+    push_box = QCheckBox("Push after commit")
+    push_box.setChecked(commit_push)
+    buttons = QDialogButtonBox()
+    commit_btn = buttons.addButton("Commit", QDialogButtonBox.ButtonRole.AcceptRole)
+    commit_btn.setToolTip("Ctrl+Enter")
+    commit_btn.setEnabled(False)
+    buttons.addButton(QDialogButtonBox.StandardButton.Cancel)
+    message.textChanged.connect(lambda: commit_btn.setEnabled(bool(message.toPlainText().strip())))
+    buttons.accepted.connect(dlg.accept)
+    buttons.rejected.connect(dlg.reject)
+    layout = QVBoxLayout(dlg)
+    layout.addWidget(QLabel("All changes to these tracked files are committed (untracked files are not added):"))
+    layout.addWidget(files, 1)
+    layout.addWidget(QLabel("Commit message:"))
+    layout.addWidget(message, 1)
+    layout.addWidget(push_box)
+    layout.addWidget(buttons)
+    dlg.resize(700, 500)
+    message.setFocus()
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+      return
+    commit_push = push_box.isChecked()
+    save()
+    if busy:  # a background refresh started while the dialog was open
+      info.setText("Not committed: another action was still running, please try again")
+      return
+    run(committer(message.toPlainText(), commit_push), dirty)
+
   def ask_discard(targets):
     lines = [f"{rel(p)}: " + ("status not read yet" if rows[p][2] == "..." else
                              "uncommitted changes" if rows[p][5] else "nothing to discard") for p in targets[:15]]
@@ -1381,6 +1460,7 @@ def main():
         branch_menu.addAction("(no branch common to all selected repos)").setEnabled(False)
     branch_menu.aboutToShow.connect(fill_branches)
     menu.addAction("Open in diff tool" + suffix, lambda: show_diffs(targets))
+    menu.addAction("Commit..." + suffix, lambda: ask_commit(targets)).setEnabled(not busy)
     menu.addSeparator()
     menu.addAction("Reset to upstream..." + suffix, lambda: ask_reset(targets)).setEnabled(not busy)
     menu.addAction("Discard uncommitted changes..." + suffix, lambda: ask_discard(targets)).setEnabled(not busy)

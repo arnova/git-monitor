@@ -166,6 +166,10 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
 - **Reset to upstream**: fetch, then `git reset --hard` to the upstream branch, discarding local
   commits and uncommitted changes to tracked files (untracked files are kept). Always asks first,
   listing what each repo would lose; if the fetch fails, nothing is reset.
+- **Commit...**: commit all changes to tracked files (`git commit -a`; untracked files are not
+  added) with the message you type, in each selected repo with uncommitted changes (one message for
+  all of them). The dialog lists the files that will be committed. **Push after commit** (on by
+  default, the last choice is remembered) pushes each repo whose commit worked. Ctrl+Enter commits.
 - **Discard uncommitted changes**: throw away staged and unstaged changes to tracked files. Newly
   added files are unstaged but kept, untracked files are kept, and a merge in progress is ended.
   Always asks first; this can't be undone.
@@ -263,6 +267,7 @@ refresh_minutes: 5  # local status check interval (0 = off)
 fetch_minutes: 30   # background fetch interval for ticked repos (0 = off, also at startup)
 notify: true        # desktop notification for new commits or errors found by background checks
 diff_viewer: internal  # internal (built-in viewer) or external (diff.tool, WinMerge or Meld)
+commit_push: true   # Push after commit ticked in the Commit dialog (the last choice is kept)
 sort:               # remembered sort order (absent = default order)
   column: behind
   descending: true

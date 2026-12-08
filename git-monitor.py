@@ -22,20 +22,20 @@ if os.name == "nt":
 import yaml  # pip install pyyaml
 try:  # pip install pyside6
   from PySide6.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
-  from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCharFormat, QTextCursor,
-                              QTextFormat)
+  from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap, QTextCharFormat,
+                              QTextCursor, QTextFormat)
   from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox,
-                                 QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-                                 QSplitter, QSystemTrayIcon, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                                 QWidget)
+                                 QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                                 QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSystemTrayIcon, QTextEdit,
+                                 QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 except ImportError:  # PySide2 (Qt 5.15), for distributions without a PySide6 package (Ubuntu 24.04, Mint 22)
   from PySide2.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
-  from PySide2.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCharFormat, QTextCursor,
-                              QTextFormat)
+  from PySide2.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap, QTextCharFormat,
+                              QTextCursor, QTextFormat)
   from PySide2.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDialog, QDialogButtonBox,
-                                 QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-                                 QSplitter, QSystemTrayIcon, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
-                                 QWidget)
+                                 QFileDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu,
+                                 QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QSystemTrayIcon, QTextEdit,
+                                 QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
   for _cls in (QApplication, QDialog, QMenu, QMessageBox):  # PySide2 only has exec_() (a plain alias crashes)
     _cls.exec = lambda self, *args: self.exec_(*args)
 
@@ -789,28 +789,12 @@ class Window(QMainWindow):
       e.accept()
 
 
-# Classic scrollbars for the whole app: the windows11 style only shows them while the mouse is over them, and its
-# handle becomes a few pixels tall on long lists and files
-SCROLLBAR_STYLE = """
-QScrollBar:vertical { background: #f0f0f0; width: 14px; margin: 0; border: none; }
-QScrollBar:horizontal { background: #f0f0f0; height: 14px; margin: 0; border: none; }
-QScrollBar::handle:vertical { background: #c0c0c0; min-height: 30px; margin: 2px; border-radius: 4px; }
-QScrollBar::handle:horizontal { background: #c0c0c0; min-width: 30px; margin: 2px; border-radius: 4px; }
-QScrollBar::handle:hover { background: #a0a0a0; }
-QScrollBar::handle:pressed { background: #808080; }
-QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
-QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-"""
-
-
 # Internal diff viewer, always in Meld's colors (whatever the system theme): white background, blue = lines
 # replaced (darker blue = the characters that differ), green = lines added or removed
 DIFF_COLORS = {"change": "#bdddff", "insert": "#d0ffa3"}
 DIFF_INLINE = "#8ac2ff"
 DIFF_STYLE = ("QPlainTextEdit, QListWidget { background-color: #ffffff; color: #000000; "
-              "selection-background-color: #0078d7; selection-color: #ffffff; }"
-              # solid selected row, like the repo list (windows11 style: only a small marker)
-              "QListWidget::item:selected { background-color: #0078d7; color: #ffffff; }")
+              "selection-background-color: #0078d7; selection-color: #ffffff; }")
 INLINE_MAX = 2000  # longer lines get no character-level highlighting (too slow)
 
 
@@ -1013,7 +997,6 @@ class DiffWindow(QWidget):
     for status, old, new in self.files:
       it = QListWidgetItem(f"{status}  {old} -> {new}" if old != new else f"{status}  {new}")
       it.setForeground(QColor({"A": "#007000", "D": "#c00000"}.get(status, "#000000")))
-      it.setSizeHint(QSize(0, self.file_list.fontMetrics().height() + 4))  # windows11 style: double-height rows
       it.setToolTip({"M": "Modified", "A": "Added", "D": "Deleted", "R": "Renamed", "C": "Copied",
                      "T": "Type changed"}.get(status, status))
       self.file_list.addItem(it)
@@ -1080,7 +1063,19 @@ def main():
       pass
   app = QApplication(sys.argv)
   app.setApplicationName(APP)
-  app.setStyleSheet(SCROLLBAR_STYLE)
+  # Fusion on every platform: the same look on Windows and Linux, and the windows11 style hides scrollbars until
+  # hovered, gives list rows double height and marks a selected list row only with a small bar
+  # Always light, also with a dark system theme: the row colors and the diff viewer are light, and Fusion's dark
+  # palette makes checkbox ticks and scrollbars barely visible. Qt 6 bases Fusion's standard palette on the
+  # system color scheme, so ask for the light one first (Qt 6.8+); older versions get Fusion's light colors set here.
+  app.setStyle("Fusion")
+  if hasattr(app.styleHints(), "setColorScheme"):
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+    light = app.style().standardPalette()
+  else:
+    light = QPalette(QColor("#efefef"))  # derives a full light palette (white base, black text) from the window color
+    light.setColor(QPalette.ColorRole.Highlight, QColor("#308cc6"))
+  app.setPalette(light)
   if WINDOWS:
     register_app_id(glyph("#2e9e4f"))
     proc = relaunch()
@@ -1155,8 +1150,13 @@ def main():
   tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)  # scrollbar range in pixels (fit_window)
   tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
   tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-  # Solid blue selection: the default highlight is a faint overlay that the red/green rows hide
-  tree.setStyleSheet("QTreeWidget::item:selected { background-color: #0078d7; color: #ffffff; }")
+  # Blue selection with white text, also when the window is not active. Set in the palette, not with a stylesheet
+  # color: that would also draw the checkbox tick of selected rows in white, in a white box.
+  pal = tree.palette()
+  for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+    pal.setColor(group, QPalette.ColorRole.Highlight, QColor("#0078d7"))
+    pal.setColor(group, QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+  tree.setPalette(pal)
   for c, w in enumerate((40, 320, 120, 60, 60, 50, 90)):
     tree.setColumnWidth(c, w)
   header = tree.header()

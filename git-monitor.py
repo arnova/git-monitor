@@ -13,7 +13,6 @@ import struct
 import subprocess
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
 
 if os.name == "nt":
   import ctypes
@@ -356,6 +355,37 @@ def step(repo, text):
   """Tell the GUI what is being done to repo now (shown in the Operation column while the action runs)."""
   if on_step:
     on_step(repo, text)
+
+
+def run_parallel(fn, items, workers=4):
+  """fn(item) for every item on a few daemon threads; returns the results in the order of items, or raises the
+  exception of the first item that failed (after all items are done). Daemon threads: quitting doesn't wait for
+  them (with concurrent.futures, Python finishes every queued item first, e.g. fetching all remaining repos)."""
+  items = list(items)
+  results, errors = [None] * len(items), [None] * len(items)
+  todo = iter(range(len(items)))
+  lock = threading.Lock()
+
+  def worker():
+    while True:
+      with lock:
+        i = next(todo, None)
+      if i is None:
+        return
+      try:
+        results[i] = fn(items[i])
+      except Exception as e:
+        errors[i] = e
+
+  threads = [threading.Thread(target=worker, daemon=True) for _ in range(min(workers, len(items)))]
+  for t in threads:
+    t.start()
+  for t in threads:
+    t.join()
+  err = next((e for e in errors if e is not None), None)
+  if err is not None:
+    raise err
+  return results
 
 
 def git_state(repo):
@@ -1510,8 +1540,7 @@ def main():
 
     def work():
       try:
-        with ThreadPoolExecutor(4) as ex:
-          res = list(ex.map(task, targets))
+        res = run_parallel(fn=task, items=targets)
         relay.done.emit(res, apply or apply_rows)
       except Exception as err:
         relay.done.emit(err, lambda e: (show(), info.setText(f"Error: {e}")))
@@ -1728,6 +1757,9 @@ def main():
     fit_window()  # to the repo names right away; refitted once the startup status (and fetch) is in
   if tray:
     tray.show()
+    # Remove the icon when quitting (every way of quitting passes here): left to Python's cleanup at exit,
+    # Windows can keep showing the icon of the ended program for a while
+    app.aboutToQuit.connect(tray.hide)
   sys.exit(app.exec())
 
 

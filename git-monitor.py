@@ -792,7 +792,9 @@ QScrollBar::add-page, QScrollBar::sub-page { background: none; }
 DIFF_COLORS = {"change": "#bdddff", "insert": "#d0ffa3"}
 DIFF_INLINE = "#8ac2ff"
 DIFF_STYLE = ("QPlainTextEdit, QListWidget { background-color: #ffffff; color: #000000; "
-              "selection-background-color: #0078d7; selection-color: #ffffff; }")
+              "selection-background-color: #0078d7; selection-color: #ffffff; }"
+              # solid selected row, like the repo list (windows11 style: only a small marker)
+              "QListWidget::item:selected { background-color: #0078d7; color: #ffffff; }")
 INLINE_MAX = 2000  # longer lines get no character-level highlighting (too slow)
 
 

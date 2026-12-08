@@ -1096,7 +1096,7 @@ def main():
   active = {}   # repo -> what the running action is doing to it ("pulling...", "done"), shown in the Operation column
   item_of = {}  # repo -> its row in the tree
   busy = False
-  fitted = False  # window sized to its contents once the first status is in
+  fitted = False  # window sized to its contents once the first status is in (before that: to the repo names)
   sort_cfg = cfg.get("sort") if isinstance(cfg.get("sort"), dict) else {}
   sort_col = {v: k for k, v in SORT_COLS.items()}.get(sort_cfg.get("column"))  # None = default order:
   sort_desc = bool(sort_cfg.get("descending")) and sort_col is not None      # needing attention first, then by name
@@ -1435,8 +1435,9 @@ def main():
         relay.done.emit(err, lambda e: (show(), info.setText(f"Error: {e}")))
     threading.Thread(target=work, daemon=True).start()
 
-  def fit_window():
-    """Size columns to their contents and the window so that all columns and rows fit (within the screen)."""
+  def fit_window(grow_only=False):
+    """Size columns to their contents and the window so that all columns and rows fit (within the screen).
+    grow_only: never make the window smaller (keeps a size the user chose while the first status was read)."""
     for c in range(7):
       tree.resizeColumnToContents(c)
     # Operation column: also room for the steps an action shows later (its cells change without a resize)
@@ -1450,7 +1451,8 @@ def main():
     screen = (win.screen() or app.primaryScreen()).availableGeometry()
     frame = win.frameGeometry().size() - win.size()  # title bar and borders
     largest = screen.size() - frame
-    win.resize((win.size() + want - tree.size()).boundedTo(largest))
+    size = win.size() + want - tree.size()
+    win.resize((size.expandedTo(win.size()) if grow_only else size).boundedTo(largest))
     for _ in range(3):  # the estimate can be a few pixels off: grow by what the scrollbars still scroll
       app.processEvents()
       hsb, vsb = tree.horizontalScrollBar(), tree.verticalScrollBar()
@@ -1478,7 +1480,7 @@ def main():
     show()
     if not fitted and win.isVisible():  # hidden in the tray: show_window() sizes it later
       fitted = True
-      fit_window()
+      fit_window(grow_only=True)  # already sized to the repo names when it was shown
     if not quiet:
       report([r for r in res if r[6]])
       if not startup:
@@ -1566,8 +1568,8 @@ def main():
     win.showNormal()
     win.raise_()
     win.activateWindow()
-    if not fitted and any(r[2] != "..." for r in rows.values()):  # started in the tray: size it on first show
-      fitted = True
+    if not fitted:  # started in the tray: size it on first show (to the repo names while the status is read)
+      fitted = any(r[2] != "..." for r in rows.values())
       fit_window()
 
   def toggle_autostart(on):
@@ -1641,6 +1643,7 @@ def main():
   run(lambda p: fetch(p) if p in ticked else refresh(p), repos, lambda res: apply_rows(res, startup=True))
   if not (tray and "--hidden" in sys.argv[1:]):  # --hidden (used by autostart): no window, only the tray icon
     win.show()
+    fit_window()  # to the repo names right away; refitted once the startup status (and fetch) is in
   if tray:
     tray.show()
   sys.exit(app.exec())

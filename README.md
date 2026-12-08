@@ -152,12 +152,17 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
 - **Switch branch**: lists the branches (local and remote) that all selected repos have. A
   remote-only branch gets a local tracking branch.
 - **Open in diff tool**: show the uncommitted changes (staged and unstaged, against the last
-  commit) as a folder compare, one window per repo; repos without changes are skipped. Uses git's
-  `diff.tool` setting when set, otherwise WinMerge or Meld when installed. Files you change and save
-  on the working-tree side are copied back into the repo when you close the tool. When git lists
-  changes whose content is the same as the last commit (e.g. only CRLF line endings), it says so
-  instead of opening an empty compare. Double-clicking a
-  repo (outside the ✓ column) does the same for that repo.
+  commit), one window per repo; repos without changes are skipped. By default this opens the
+  built-in diff viewer: the changed files on the left (untracked files are not shown), the selected
+  file side by side (last commit | working tree) with line numbers, in Meld's colors: blue for
+  changed lines (darker blue for the characters that differ), green for added or removed lines.
+  **Previous change** / **Next change** (Alt+Up / Alt+Down) jump between changes, **Refresh** (F5)
+  reads them again. The built-in viewer is read-only. With `diff_viewer: external` in the settings,
+  it opens a folder compare in an external diff tool instead: git's `diff.tool` setting when set,
+  otherwise WinMerge or Meld when installed. Files you change and save there on the working-tree
+  side are copied back into the repo when you close the tool. When git lists changes whose content
+  is the same as the last commit (e.g. only CRLF line endings), it says so instead of opening an
+  empty compare. Double-clicking a repo (outside the ✓ column) does the same for that repo.
 - **Reset to upstream**: fetch, then `git reset --hard` to the upstream branch, discarding local
   commits and uncommitted changes to tracked files (untracked files are kept). Always asks first,
   listing what each repo would lose; if the fetch fails, nothing is reset.
@@ -257,6 +262,7 @@ depth: 3            # folder levels below root to search
 refresh_minutes: 5  # local status check interval (0 = off)
 fetch_minutes: 30   # background fetch interval for ticked repos (0 = off, also at startup)
 notify: true        # desktop notification for new commits or errors found by background checks
+diff_viewer: internal  # internal (built-in viewer) or external (diff.tool, WinMerge or Meld)
 sort:               # remembered sort order (absent = default order)
   column: behind
   descending: true
@@ -265,5 +271,5 @@ repos: [...]        # cached repo list; refreshed by "Rescan folders"
 selected: [...]     # ticked repos
 ```
 
-You can edit `root`, `depth`, the intervals and `notify` by hand, but only while GitMonitor is closed, because it rewrites
+You can edit `root`, `depth`, the intervals, `notify` and `diff_viewer` by hand, but only while GitMonitor is closed, because it rewrites
 the file (comments are not kept).

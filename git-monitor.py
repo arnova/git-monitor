@@ -2,10 +2,12 @@
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
 APP = "GitMonitor"
 VERSION = "1.03"
+import difflib
 import glob
 import hashlib
 import itertools
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -20,16 +22,20 @@ if os.name == "nt":
 import yaml  # pip install pyyaml
 try:  # pip install pyside6
   from PySide6.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
-  from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
-  from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
-                                 QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
-                                 QTreeWidgetItem, QVBoxLayout, QWidget)
+  from PySide6.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCharFormat, QTextCursor,
+                              QTextFormat)
+  from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+                                 QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+                                 QSplitter, QSystemTrayIcon, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                                 QWidget)
 except ImportError:  # PySide2 (Qt 5.15), for distributions without a PySide6 package (Ubuntu 24.04, Mint 22)
   from PySide2.QtCore import QBuffer, QByteArray, QEvent, QObject, QSize, Qt, QTimer, Signal
-  from PySide2.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
-  from PySide2.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel,
-                                 QMainWindow, QMenu, QMessageBox, QPushButton, QSystemTrayIcon, QTreeWidget,
-                                 QTreeWidgetItem, QVBoxLayout, QWidget)
+  from PySide2.QtGui import (QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap, QTextCharFormat, QTextCursor,
+                              QTextFormat)
+  from PySide2.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QLabel, QListWidget,
+                                 QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+                                 QSplitter, QSystemTrayIcon, QTextEdit, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                                 QWidget)
   for _cls in (QApplication, QMenu, QMessageBox):  # PySide2 only has exec_() (a plain alias crashes)
     _cls.exec = lambda self, *args: self.exec_(*args)
 
@@ -44,6 +50,7 @@ HEADER = """\
 #   refresh_minutes: re-read the local status of all repos this often (default 5, 0 = off)
 #   fetch_minutes:   fetch the ticked repos this often (default 30, 0 = off, also at startup)
 #   notify: desktop notification when a background check finds new commits or errors (default true)
+#   diff_viewer: internal (default) or external (git's diff.tool setting, else WinMerge or Meld)
 # The rest is kept by the app: repos = cached list (refresh with "Rescan folders"),
 # selected = repos ticked for syncing, scanned_root = the root that "repos" was built from,
 # sort = column the list is sorted on (absent: repos needing attention first).
@@ -570,22 +577,118 @@ def diff_tool_args(repo):
   return None
 
 
+NOTHING_TO_COMPARE = ("Nothing to compare: git lists uncommitted changes, but their content is the same as the last "
+                      "commit (e.g. only line endings or file timestamps differ).\n\"git add --renormalize .\" or "
+                      "reverting the files clears them.")
+
+
+def content_changed(repo):
+  """False when git status lists uncommitted changes whose content git sees as unchanged (e.g. only CRLF line
+  endings with core.autocrlf): a diff then has nothing to show."""
+  r = subprocess.run(["git", "-C", repo, "diff", "--quiet", "HEAD"],
+                     capture_output=True, text=True, env=ENV, creationflags=FLAGS)
+  return r.returncode != 0
+
+
 def open_diff(repo, tool_args):
   """Show the uncommitted changes (staged and unstaged, against HEAD) of repo as a folder compare in the diff tool.
   Waits until the tool is closed; files changed and saved on the working-tree side are copied back by git.
   Returns an error message, or "" when it worked."""
-  # git status can list files whose content git sees as unchanged (e.g. only CRLF line endings with
-  # core.autocrlf): difftool then has nothing to show and exits silently
-  r = subprocess.run(["git", "-C", repo, "diff", "--quiet", "HEAD"],
-                     capture_output=True, text=True, env=ENV, creationflags=FLAGS)
-  if r.returncode == 0:
-    return ("Nothing to compare: git lists uncommitted changes, but their content is the same as the last commit "
-            "(e.g. only line endings or file timestamps differ).\n\"git add --renormalize .\" or reverting the "
-            "files clears them.")
+  if not content_changed(repo):  # difftool would have nothing to show and exit silently
+    return NOTHING_TO_COMPARE
   r = subprocess.run(["git", "-C", repo, *tool_args, "difftool", "--dir-diff", "--no-prompt", "HEAD"],
                      capture_output=True, text=True, env=ENV, creationflags=FLAGS)
   err = "\n".join(l for l in r.stderr.strip().splitlines() if not l.startswith("hint:"))
   return f"git difftool: {err}" if r.returncode and err else ""  # some tools exit non-zero when files differ
+
+
+def git_bytes(repo, *args):
+  """git output as text decoded from UTF-8 (git() uses the locale's code page, which garbles file contents)."""
+  r = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=off", *args], capture_output=True,
+                     env=ENV, creationflags=FLAGS)
+  if r.returncode:
+    msg = r.stderr.decode("utf-8", "replace").strip()
+    raise GitError(f"git {args[0]}: " + (msg or f"exit code {r.returncode}"))
+  return r.stdout.decode("utf-8", "replace")
+
+
+def changed_files(repo):
+  """Tracked files with uncommitted changes (staged and unstaged, against HEAD), untracked files left out: a list
+  of (status letter, old path, new path); old and new path differ only for a rename or copy."""
+  fields = git_bytes(repo, "diff", "HEAD", "--name-status", "-z", "-M", "--no-ext-diff").split("\0")
+  files, i = [], 0
+  while i + 1 < len(fields) and fields[i]:
+    status = fields[i]
+    if status[0] in "RC":
+      files.append((status[0], fields[i + 1], fields[i + 2]))
+      i += 3
+    else:
+      files.append((status[0], fields[i + 1], fields[i + 1]))
+      i += 2
+  return files
+
+
+HUNK_RE = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def diff_rows(repo, old, new):
+  """One file's uncommitted changes side by side, from git diff with the whole file as context. Returns (rows, note):
+  rows = [(kind, left number, left text, right number, right text)], kind "same", "change" (lines replaced) or
+  "insert" (lines only on one side: added or removed); number None = filler row, so both sides stay aligned.
+  note = why there are no lines to show (binary file, only the file mode changed, ...), else ""."""
+  text = git_bytes(repo, "diff", "HEAD", "--no-color", "--no-ext-diff", "-M", "--unified=100000000",
+                   "--", *dict.fromkeys((old, new)))
+  lines = text.split("\n")
+  rows, minus, plus = [], [], []
+
+  def flush():  # a run of removed lines, then added lines: one chunk
+    kind = "change" if minus and plus else "insert"
+    for k in range(max(len(minus), len(plus))):
+      left = minus[k] if k < len(minus) else (None, "")
+      right = plus[k] if k < len(plus) else (None, "")
+      rows.append((kind, *left, *right))
+    minus.clear()
+    plus.clear()
+
+  i = 0
+  while i < len(lines):
+    m = HUNK_RE.match(lines[i])
+    i += 1
+    if not m:
+      continue
+    left_no, right_no = int(m[1]), int(m[3])
+    left_left, right_left = int(m[2] or 1), int(m[4] or 1)  # lines of the hunk still to read per side
+    while (left_left or right_left) and i < len(lines):
+      line = lines[i]
+      i += 1
+      tag, body = line[:1], line[1:].rstrip("\r")
+      if tag == " ":
+        flush()
+        rows.append(("same", left_no, body, right_no, body))
+        left_no, right_no, left_left, right_left = left_no + 1, right_no + 1, left_left - 1, right_left - 1
+      elif tag == "-":
+        if plus:
+          flush()
+        minus.append((left_no, body))
+        left_no, left_left = left_no + 1, left_left - 1
+      elif tag == "+":
+        plus.append((right_no, body))
+        right_no, right_left = right_no + 1, right_left - 1
+      elif tag != "\\":  # "\ No newline at end of file" is skipped; anything else ends the hunk
+        break
+    flush()
+  if rows:
+    return rows, ""
+  if any(l.startswith(("Binary files", "GIT binary patch")) for l in lines):
+    return rows, "Binary file: contents not shown"
+  modes = [l.split()[-1] for l in lines if l.startswith(("old mode ", "new mode "))]
+  if len(modes) == 2:
+    return rows, f"Only the file mode changed ({modes[0]} -> {modes[1]})"
+  if any(l.startswith("similarity index 100%") for l in lines):
+    return rows, "Renamed, contents unchanged"
+  if any(l.startswith(("new file mode", "deleted file mode")) for l in lines):
+    return rows, "Empty file"
+  return rows, "No text changes to show"
 
 
 # Windows cuts the text of a tray notification off at 255 characters
@@ -670,6 +773,272 @@ class Window(QMainWindow):
       e.accept()
 
 
+# Classic scrollbars for the whole app: the windows11 style only shows them while the mouse is over them, and its
+# handle becomes a few pixels tall on long lists and files
+SCROLLBAR_STYLE = """
+QScrollBar:vertical { background: #f0f0f0; width: 14px; margin: 0; border: none; }
+QScrollBar:horizontal { background: #f0f0f0; height: 14px; margin: 0; border: none; }
+QScrollBar::handle:vertical { background: #c0c0c0; min-height: 30px; margin: 2px; border-radius: 4px; }
+QScrollBar::handle:horizontal { background: #c0c0c0; min-width: 30px; margin: 2px; border-radius: 4px; }
+QScrollBar::handle:hover { background: #a0a0a0; }
+QScrollBar::handle:pressed { background: #808080; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+"""
+
+
+# Internal diff viewer, always in Meld's colors (whatever the system theme): white background, blue = lines
+# replaced (darker blue = the characters that differ), green = lines added or removed
+DIFF_COLORS = {"change": "#bdddff", "insert": "#d0ffa3"}
+DIFF_INLINE = "#8ac2ff"
+DIFF_STYLE = ("QPlainTextEdit, QListWidget { background-color: #ffffff; color: #000000; "
+              "selection-background-color: #0078d7; selection-color: #ffffff; }")
+INLINE_MAX = 2000  # longer lines get no character-level highlighting (too slow)
+
+
+class Gutter(QWidget):
+  """Line-number area of a DiffPane."""
+  def __init__(self, pane):
+    super().__init__(pane)
+    self.pane = pane
+
+  def paintEvent(self, e):
+    self.pane.paint_gutter(e)
+
+
+class DiffPane(QPlainTextEdit):
+  """One read-only side of the diff viewer, with line numbers: numbers[row], None for a filler row (no number)."""
+  def __init__(self, font):
+    super().__init__()
+    self.setReadOnly(True)
+    self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)  # one row per line: both sides scroll in step
+    self.setFont(font)
+    self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
+    self.numbers = []
+    self.gutter = Gutter(self)
+    self.gutter_width = 0
+    self.updateRequest.connect(self.on_update_request)
+
+  def show_rows(self, texts, numbers, chunks, inline):
+    """texts/numbers per row; chunks = [(first row, last row, kind)]; inline = [(row, start, end)] in characters."""
+    self.numbers = numbers
+    self.setPlainText("\n".join(texts))
+    digits = len(str(max((n for n in numbers if n), default=1)))
+    self.gutter_width = (digits + 1) * self.fontMetrics().horizontalAdvance("9") + 8
+    self.setViewportMargins(self.gutter_width, 0, 0, 0)
+    self.resizeEvent(None)
+    doc, sels = self.document(), []
+
+    def selection(cursor, color, full):
+      sel = QTextEdit.ExtraSelection()
+      fmt = QTextCharFormat()
+      fmt.setBackground(QColor(color))
+      if full:
+        fmt.setProperty(QTextFormat.Property.FullWidthSelection, True)
+      sel.cursor, sel.format = cursor, fmt
+      sels.append(sel)
+
+    for first, last, kind in chunks:  # one selection per chunk: painting cost grows with the number of selections
+      cursor = QTextCursor(doc.findBlockByNumber(first))
+      cursor.setPosition(doc.findBlockByNumber(last).position(), QTextCursor.MoveMode.KeepAnchor)
+      selection(cursor, DIFF_COLORS[kind], True)
+    for row, start, end in inline:  # after the chunks, so they're painted on top
+      pos = doc.findBlockByNumber(row).position()
+      cursor = QTextCursor(doc)
+      cursor.setPosition(pos + start)
+      cursor.setPosition(pos + end, QTextCursor.MoveMode.KeepAnchor)
+      selection(cursor, DIFF_INLINE, False)
+    self.setExtraSelections(sels)
+    self.gutter.update()
+
+  def resizeEvent(self, e):
+    if e is not None:
+      super().resizeEvent(e)
+    r = self.contentsRect()
+    self.gutter.setGeometry(r.left(), r.top(), self.gutter_width, r.height())
+
+  def on_update_request(self, rect, dy):
+    if dy:
+      self.gutter.scroll(0, dy)
+    else:
+      self.gutter.update(0, rect.y(), self.gutter.width(), rect.height())
+
+  def paint_gutter(self, e):
+    p = QPainter(self.gutter)
+    p.fillRect(e.rect(), QColor("#f0f0f0"))
+    p.setPen(QColor("#808080"))
+    p.setFont(self.font())
+    block = self.firstVisibleBlock()
+    top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
+    height = self.fontMetrics().height()
+    while block.isValid() and top <= e.rect().bottom():
+      n = block.blockNumber()
+      if n < len(self.numbers) and self.numbers[n] is not None:
+        p.drawText(0, int(top), self.gutter_width - 6, height, Qt.AlignmentFlag.AlignRight, str(self.numbers[n]))
+      top += self.blockBoundingRect(block).height()
+      block = block.next()
+    p.end()
+
+
+def utf16_len(s):
+  """Length of s in UTF-16 code units, the positions Qt counts in (characters outside the BMP count twice)."""
+  return len(s.encode("utf-16-le")) // 2
+
+
+def inline_ranges(a, b):
+  """The character ranges that differ between replaced line a and its replacement b: ([(start, end)] in a, in b)."""
+  if len(a) > INLINE_MAX or len(b) > INLINE_MAX:
+    return [], []
+  ra, rb = [], []
+  for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+    if tag != "equal":
+      if a2 > a1:
+        ra.append((utf16_len(a[:a1]), utf16_len(a[:a2])))
+      if b2 > b1:
+        rb.append((utf16_len(b[:b1]), utf16_len(b[:b2])))
+  return ra, rb
+
+
+class DiffWindow(QWidget):
+  """Internal diff viewer for one repo: its uncommitted changes to tracked files (staged and unstaged, against
+  HEAD). Changed files on the left; the selected file side by side (HEAD | working tree) on the right."""
+  windows = set()  # the open ones, so they aren't garbage collected
+
+  def __init__(self, repo, name):
+    super().__init__(None, Qt.WindowType.Window)
+    self.repo = repo
+    self.files = []
+    self.chunks = []  # first row of each change, for Previous/Next change
+    self.chunk = -1
+    self.setWindowTitle(f"{APP} - Diff - {name}")
+    self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    self.setStyleSheet(DIFF_STYLE)
+    font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+    if WINDOWS:
+      font = QFont("Consolas", 10)
+    self.file_list = QListWidget()
+    self.file_list.currentRowChanged.connect(self.show_file)
+    self.left, self.right = DiffPane(font), DiffPane(font)
+    for a, b in ((self.left, self.right), (self.right, self.left)):  # scroll both sides together
+      a.verticalScrollBar().valueChanged.connect(b.verticalScrollBar().setValue)
+      a.horizontalScrollBar().valueChanged.connect(b.horizontalScrollBar().setValue)
+    self.left_name, self.right_name, self.note = QLabel(), QLabel(), QLabel()
+    self.prev_btn, self.next_btn = QPushButton("Previous change"), QPushButton("Next change")
+    self.prev_btn.setShortcut("Alt+Up")
+    self.next_btn.setShortcut("Alt+Down")
+    self.prev_btn.setToolTip("Alt+Up")
+    self.next_btn.setToolTip("Alt+Down")
+    self.prev_btn.clicked.connect(lambda: self.go_chunk(self.chunk - 1))
+    self.next_btn.clicked.connect(lambda: self.go_chunk(self.chunk + 1))
+    refresh_btn = QPushButton("Refresh")
+    refresh_btn.setShortcut("F5")
+    refresh_btn.setToolTip("Read the changes again (F5)")
+    refresh_btn.clicked.connect(self.reload)
+    buttons = QHBoxLayout()
+    buttons.addWidget(QLabel(repo))
+    buttons.addStretch()
+    for b in (self.prev_btn, self.next_btn, refresh_btn):
+      buttons.addWidget(b)
+    names = QHBoxLayout()
+    names.addWidget(self.left_name, 1)
+    names.addWidget(self.right_name, 1)
+    panes = QSplitter()
+    panes.addWidget(self.left)
+    panes.addWidget(self.right)
+    side = QWidget()
+    side_layout = QVBoxLayout(side)
+    side_layout.setContentsMargins(0, 0, 0, 0)
+    side_layout.addLayout(names)
+    side_layout.addWidget(self.note)
+    side_layout.addWidget(panes, 1)
+    split = QSplitter()
+    split.addWidget(self.file_list)
+    split.addWidget(side)
+    split.setStretchFactor(1, 1)
+    split.setSizes([250, 1150])
+    layout = QVBoxLayout(self)
+    layout.addLayout(buttons)
+    layout.addWidget(split, 1)
+    self.resize(1400, 850)
+    DiffWindow.windows.add(self)
+    self.reload()
+
+  def closeEvent(self, e):
+    DiffWindow.windows.discard(self)
+    super().closeEvent(e)
+
+  def reload(self):
+    """(Re)read the changed files; keeps the selected file when it is still changed."""
+    current = self.file_list.currentItem().text() if self.file_list.currentItem() else None
+    try:
+      self.files = changed_files(self.repo)
+    except GitError as e:
+      self.files = []
+      self.file_list.clear()
+      self.show_file(-1, headline(str(e)))
+      return
+    self.file_list.blockSignals(True)
+    self.file_list.clear()
+    for status, old, new in self.files:
+      it = QListWidgetItem(f"{status}  {old} -> {new}" if old != new else f"{status}  {new}")
+      it.setForeground(QColor({"A": "#007000", "D": "#c00000"}.get(status, "#000000")))
+      it.setSizeHint(QSize(0, self.file_list.fontMetrics().height() + 4))  # windows11 style: double-height rows
+      it.setToolTip({"M": "Modified", "A": "Added", "D": "Deleted", "R": "Renamed", "C": "Copied",
+                     "T": "Type changed"}.get(status, status))
+      self.file_list.addItem(it)
+    self.file_list.blockSignals(False)
+    texts = [self.file_list.item(i).text() for i in range(self.file_list.count())]
+    row = texts.index(current) if current in texts else 0 if texts else -1
+    self.file_list.setCurrentRow(row)
+    self.show_file(row, "" if texts else "No uncommitted changes to tracked files")
+
+  def show_file(self, row, note=""):
+    rows = []
+    if 0 <= row < len(self.files):
+      status, old, new = self.files[row]
+      self.left_name.setText("HEAD: " + ("(new file)" if status == "A" else old))
+      self.right_name.setText("Working tree: " + ("(deleted)" if status == "D" else new))
+      try:
+        rows, note = diff_rows(self.repo, old, new)
+      except GitError as e:
+        note = headline(str(e))
+    else:
+      self.left_name.setText("")
+      self.right_name.setText("")
+    self.note.setText(note)
+    self.note.setVisible(bool(note))
+    chunks, inline_left, inline_right = [], [], []
+    for i, (kind, ln, lt, rn, rt) in enumerate(rows):
+      if kind == "same":
+        continue
+      if chunks and chunks[-1][1] == i - 1 and chunks[-1][2] == kind:
+        chunks[-1][1] = i
+      else:
+        chunks.append([i, i, kind])
+      if kind == "change" and ln is not None and rn is not None:
+        ra, rb = inline_ranges(lt, rt)
+        inline_left += [(i, s, e) for s, e in ra]
+        inline_right += [(i, s, e) for s, e in rb]
+    self.left.show_rows([r[2] for r in rows], [r[1] for r in rows], chunks, inline_left)
+    self.right.show_rows([r[4] for r in rows], [r[3] for r in rows], chunks, inline_right)
+    self.chunks = [c[0] for c in chunks]
+    self.chunk = -1
+    self.go_chunk(0)
+
+  def showEvent(self, e):
+    super().showEvent(e)
+    self.go_chunk(self.chunk)  # the first change was scrolled to before the window had its real height
+
+  def go_chunk(self, n):
+    """Scroll change n (index into self.chunks) to a third of the window height."""
+    if 0 <= n < len(self.chunks):
+      self.chunk = n
+      visible = self.left.viewport().height() // max(1, self.left.fontMetrics().height())
+      self.left.verticalScrollBar().setValue(max(0, self.chunks[n] - visible // 3))
+    self.prev_btn.setEnabled(self.chunk > 0)
+    self.next_btn.setEnabled(self.chunk < len(self.chunks) - 1)
+
+
 def main():
   if WINDOWS:
     # Own app ID: otherwise Windows groups the window under pythonw.exe and shows the Python icon in the
@@ -680,6 +1049,7 @@ def main():
       pass
   app = QApplication(sys.argv)
   app.setApplicationName(APP)
+  app.setStyleSheet(SCROLLBAR_STYLE)
   if WINDOWS:
     register_app_id(glyph("#2e9e4f"))
     proc = relaunch()
@@ -703,6 +1073,8 @@ def main():
   minutes = lambda key, default: (lambda v: int(v) if v.is_integer() else v)(float(cfg.get(key, default)))
   refresh_minutes, fetch_minutes = minutes("refresh_minutes", 5), minutes("fetch_minutes", 30)
   notify_on = cfg.get("notify", True) is not False
+  diff_viewer = str(cfg.get("diff_viewer", "internal")).strip().lower()
+  external_diff = diff_viewer == "external"
   root_cfg = cfg.get("root")
   if not root_cfg:  # nothing configured yet: ask once
     root_cfg = QFileDialog.getExistingDirectory(None, "Folder containing your git repos")
@@ -850,7 +1222,7 @@ def main():
 
   def save():
     data = {"root": root_cfg, "depth": depth, "refresh_minutes": refresh_minutes, "fetch_minutes": fetch_minutes,
-            "notify": notify_on}
+            "notify": notify_on, "diff_viewer": "external" if external_diff else "internal"}
     if sort_col is not None:
       data["sort"] = {"column": SORT_COLS[sort_col], "descending": sort_desc}
     data.update({"scanned_root": root_dir, "repos": repos, "selected": sorted(selected)})
@@ -938,6 +1310,16 @@ def main():
     if not dirty:
       info.setText("No uncommitted changes to compare")
       return
+    skipped = len(targets) - len(dirty)
+    if not external_diff:
+      for p in dirty:
+        if content_changed(p):
+          DiffWindow(p, rel(p)).show()
+        else:
+          QMessageBox.warning(win, "Diff", f"{rel(p)}:\n{NOTHING_TO_COMPARE}")
+      info.setText(f"Opened the diff viewer for {len(dirty)} repo{'' if len(dirty) == 1 else 's'}" +
+                   (f" ({skipped} without uncommitted changes skipped)" if skipped else ""))
+      return
     tool_args = diff_tool_args(dirty[0])
     if tool_args is None:
       QMessageBox.warning(win, APP, "No diff tool found.\n\nInstall WinMerge or Meld, or tell git which tool to "
@@ -950,7 +1332,6 @@ def main():
         relay.diff_failed.emit(f"{rel(p)}:\n{err}")
     for p in dirty:
       threading.Thread(target=work, args=(p,), daemon=True).start()
-    skipped = len(targets) - len(dirty)
     info.setText(f"Opening the diff tool for {len(dirty)} repo{'' if len(dirty) == 1 else 's'}" +
                  (f" ({skipped} without uncommitted changes skipped)" if skipped else ""))
 

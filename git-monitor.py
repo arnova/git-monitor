@@ -18,7 +18,7 @@ from gitmonitor.gitops import (NOTHING_TO_COMPARE, GitError, branches, changed_f
                                open_diff, pos, pull, push, refresh, reset_upstream, run_parallel, setup_git, severity,
                                step, switcher, sync)
 from gitmonitor.qt import (QAbstractItemView, QApplication, QCheckBox, QColor, QDialog, QDialogButtonBox, QFileDialog,
-                           QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox, QPalette, QPushButton, QSize,
+                           QHBoxLayout, QLabel, QMenu, QMessageBox, QPalette, QPlainTextEdit, QPushButton, QSize,
                            QSystemTrayIcon, QTimer, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
 from gitmonitor.startup import (APP_ID, AUTOSTART_SUPPORTED, autostart_enabled, register_app_id, relaunch,
                                 set_autostart)
@@ -368,7 +368,7 @@ def main():
       return
     dlg = QDialog(win)
     dlg.setWindowTitle("Commit" + (f" ({len(dirty)} repos)" if len(dirty) > 1 else f" - {rel(dirty[0])}"))
-    files = QListWidget()
+    lines = []
     for p in dirty:
       try:
         changes = changed_files(p)
@@ -376,7 +376,10 @@ def main():
         changes = [("!", headline(str(e)), headline(str(e)))]
       for st, old, new in changes:
         name = f"{old} -> {new}" if old != new else new
-        files.addItem(f"{rel(p)}:  {st}  {name}" if len(dirty) > 1 else f"{st}  {name}")
+        lines.append(f"{rel(p)}:  {st}  {name}" if len(dirty) > 1 else f"{st}  {name}")
+    files = QPlainTextEdit("\n".join(lines))  # a text box, not a list: the file names can be selected and copied
+    files.setReadOnly(True)
+    files.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
     message = MessageEdit(lambda: commit_btn.isEnabled() and dlg.accept())
     message.setTabChangesFocus(True)
     push_box = QCheckBox("Push after commit")

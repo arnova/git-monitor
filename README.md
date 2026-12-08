@@ -42,6 +42,8 @@ python3 -m venv ~/.venvs/git-monitor
 
 ## Running
 
+`git-monitor.py` is the program; it needs the `gitmonitor` folder next to it (its modules).
+
 **Windows:**
 
 ```

@@ -122,8 +122,7 @@ the IDE, autostart uses the IDE's selected interpreter.
 | Branch | Checked-out branch |
 | Ahead / Behind | Commits ahead of / behind the upstream branch (`-` = no upstream) |
 | Dirty  | `yes` when tracked files have uncommitted changes (untracked files are ignored) |
-| Operation | While an action runs: what GitMonitor is doing to that repo (`refreshing...`, `fetching...`, `pulling...`, `pushing...`, `resetting...`, `discarding...`, `switching...`, then `done`). Otherwise the git operation left in progress in the repo, if any: `merge`, `rebase 2/5`, `cherry-pick`, `revert`, `bisect` or `am`, with `(conflicts)` when files are unmerged |
-| Error  | First line of the last git error for that repo; hover the row for the full message |
+| Status | While an action runs: what GitMonitor is doing to that repo (`refreshing...`, `fetching...`, `pulling...`, `pushing...`, `resetting...`, `discarding...`, `switching...`, then `done`). Otherwise the git operation left in progress in the repo, if any (`merge`, `rebase 2/5`, `cherry-pick`, `revert`, `bisect` or `am`, with `(conflicts)` when files are unmerged), followed by the first line of the last git error for that repo (e.g. `merge (conflicts): fatal: ...`); hover the row for the full error message |
 
 Row colors:
 
@@ -252,7 +251,7 @@ icon. Minimizing then keeps it on the taskbar; only closing it (Minimize to tray
 
 When git reports an error (for example an unreachable remote, a pull that can't fast-forward, or a
 branch switch blocked by local changes), GitMonitor shows it in a popup, or in a tray notification
-while the window is hidden. The repo's row turns red and its Error column shows the message until
+while the window is hidden. The repo's row turns red and its Status column shows the message until
 the next fetch, pull, push or branch switch on that repo (Refresh keeps it).
 
 git never prompts: not for passwords, not through Git Credential Manager's login window, and not for

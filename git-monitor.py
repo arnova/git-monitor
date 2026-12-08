@@ -41,7 +41,8 @@ HEADER = """\
 # The app rewrites this file, so edit it while the app is closed. Comments are not kept.
 """
 PATH_ROLE = Qt.ItemDataRole.UserRole
-SORT_COLS = {1: "repo", 2: "branch", 3: "ahead", 4: "behind", 5: "dirty", 6: "operation", 7: "error"}  # names used in the settings file
+SORT_COLS = {1: "repo", 2: "branch", 3: "ahead", 4: "behind", 5: "dirty", 6: "status"}  # names used in the settings file
+OLD_SORT_COLS = {"operation": "status", "error": "status"}  # settings files from before the Status column
 
 
 def main():
@@ -111,12 +112,13 @@ def main():
     selected = set(repos)  # nothing chosen yet: everything selected
   blank = lambda p: (p, os.path.basename(p), "...", "", "", "", "", "")
   rows = {p: blank(p) for p in repos}
-  active = {}   # repo -> what the running action is doing to it ("pulling...", "done"), shown in the Operation column
+  active = {}   # repo -> what the running action is doing to it ("pulling...", "done"), shown in the Status column
   item_of = {}  # repo -> its row in the tree
   busy = False
   fitted = False  # window sized to its contents once the first status is in (before that: to the repo names)
   sort_cfg = cfg.get("sort") if isinstance(cfg.get("sort"), dict) else {}
-  sort_col = {v: k for k, v in SORT_COLS.items()}.get(sort_cfg.get("column"))  # None = default order:
+  sort_name = OLD_SORT_COLS.get(sort_cfg.get("column"), sort_cfg.get("column"))
+  sort_col = {v: k for k, v in SORT_COLS.items()}.get(sort_name)  # None = default order:
   sort_desc = bool(sort_cfg.get("descending")) and sort_col is not None      # needing attention first, then by name
   has_tray = QSystemTrayIcon.isSystemTrayAvailable()
 
@@ -131,10 +133,10 @@ def main():
   win.hide_on_minimize = owner is not None
   win.setWindowTitle(f"{APP} v{VERSION} by Arno van Amersfoort - Repos in {root_dir}" + ("" if has_tray else "  (no system tray available)"))
   tree = QTreeWidget()
-  tree.setColumnCount(8)
-  tree.setHeaderLabels(["✓", "Repo", "Branch", "Ahead", "Behind", "Dirty", "Operation", "Error"])
+  tree.setColumnCount(7)
+  tree.setHeaderLabels(["✓", "Repo", "Branch", "Ahead", "Behind", "Dirty", "Status"])
   tree.headerItem().setToolTip(0, "Tick / untick all")
-  for c in range(1, 8):
+  for c in range(1, 7):
     tree.headerItem().setToolTip(c, "Click to sort (ascending, descending, default)")
   tree.setRootIsDecorated(False)
   tree.setUniformRowHeights(True)
@@ -148,7 +150,7 @@ def main():
     pal.setColor(group, QPalette.ColorRole.Highlight, QColor("#0078d7"))
     pal.setColor(group, QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
   tree.setPalette(pal)
-  for c, w in enumerate((40, 320, 120, 60, 60, 50, 90)):
+  for c, w in enumerate((40, 320, 120, 60, 60, 50)):
     tree.setColumnWidth(c, w)
   header = tree.header()
   header.setSectionsClickable(True)
@@ -171,9 +173,9 @@ def main():
   check = lambda p: Qt.CheckState.Checked if p in selected else Qt.CheckState.Unchecked
   items = lambda: [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
   keys = {1: lambda r: rel(r[0]).lower(), 2: lambda r: r[2].lower(),
-          3: lambda r: num(r[3]), 4: lambda r: num(r[4]), 5: lambda r: r[5], 6: lambda r: operation(r).lower(),
-          7: lambda r: r[6].lower()}
-  operation = lambda r: active.get(r[0]) or r[7]  # GitMonitor's own step while it runs, else git's operation
+          3: lambda r: num(r[3]), 4: lambda r: num(r[4]), 5: lambda r: r[5], 6: lambda r: status(r).lower()}
+  # Status column: GitMonitor's own step while an action runs, else git's operation in progress and/or the error
+  status = lambda r: active.get(r[0]) or ": ".join(t for t in (r[7], headline(r[6])) if t)
 
   def summary():
     n = sum(1 for r in rows.values() if needs(r))
@@ -189,7 +191,7 @@ def main():
     title = f"git reported {len(errs)} error{'s' if len(errs) > 1 else ''}"
     text = "\n\n".join(f"{rel(r[0])}:\n{r[6]}" for r in errs[:8])
     if len(errs) > 8:
-      text += f"\n\n...and {len(errs) - 8} more, see the Error column."
+      text += f"\n\n...and {len(errs) - 8} more, see the Status column."
     if win.isVisible() or not tray:
       QMessageBox.warning(win, "git errors", f"{title}\n\n{text}")
     else:
@@ -220,18 +222,18 @@ def main():
     tree.clear()
     item_of.clear()
     for r in sorted_rows():
-      it = QTreeWidgetItem(["", rel(r[0]), *r[2:6], operation(r), headline(r[6])])
+      it = QTreeWidgetItem(["", rel(r[0]), *r[2:6], status(r)])
       it.setData(0, PATH_ROLE, r[0])
       item_of[r[0]] = it
       it.setCheckState(0, check(r[0]))
       if r[6]:
-        for c in range(8):
+        for c in range(7):
           it.setToolTip(c, r[6])
       # Most serious first: red = error or diverged (ahead and behind), orange = ahead or behind (Sync fixes it),
       # yellow = only uncommitted changes, green = in sync and clean, uncolored = no upstream or still reading
       bg = {3: error_bg, 2: unsynced_bg, 1: dirty_bg}.get(severity(r), synced_bg if r[3] == r[4] == "0" else None)
       if bg:
-        for c in range(8):
+        for c in range(7):
           it.setBackground(c, bg)
           it.setForeground(c, row_fg)
       tree.addTopLevelItem(it)
@@ -472,11 +474,11 @@ def main():
   def finished(res, apply):
     nonlocal busy
     busy = False
-    active.clear()  # the redraw by apply shows git's own operation again
+    active.clear()  # the redraw by apply shows git's own operation and the error again
     apply(res)
 
   def on_progress(p, text):
-    """A step of the running action (from a worker thread): update that row's Operation cell only."""
+    """A step of the running action (from a worker thread): update that row's Status cell only."""
     if not text and p not in active:  # done with a repo that needed no step (e.g. push with nothing to push)
       return
     active[p] = text or "done"
@@ -516,13 +518,13 @@ def main():
   def fit_window(grow_only=False):
     """Size columns to their contents and the window so that all columns and rows fit (within the screen).
     grow_only: never make the window smaller (keeps a size the user chose while the first status was read)."""
-    for c in range(7):
+    for c in range(6):
       tree.resizeColumnToContents(c)
-    # Operation column: also room for the steps an action shows later (its cells change without a resize)
-    tree.setColumnWidth(6, max(tree.columnWidth(6), tree.fontMetrics().horizontalAdvance("discarding...") + 16))
-    # Error column: as wide as its longest line, but long messages are cut (the tooltip shows them in full)
-    err_w = min(max(tree.sizeHintForColumn(7), header.sectionSizeHint(7)), 400)
-    want = QSize(sum(tree.columnWidth(c) for c in range(7)) + err_w + tree.verticalScrollBar().sizeHint().width()
+    # Status column: as wide as its longest text, but long error messages are cut (the tooltip shows them in full);
+    # also room for the steps an action shows later (its cells change without a resize)
+    status_w = min(max(tree.sizeHintForColumn(6), header.sectionSizeHint(6),
+                       tree.fontMetrics().horizontalAdvance("discarding...") + 16), 400)
+    want = QSize(sum(tree.columnWidth(c) for c in range(6)) + status_w + tree.verticalScrollBar().sizeHint().width()
                  + 2 * tree.frameWidth(),
                  header.height() + tree.topLevelItemCount() * max(tree.sizeHintForRow(0), 1)
                  + 2 * tree.frameWidth())

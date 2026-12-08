@@ -65,7 +65,7 @@ on_step = None  # set by the GUI; called from the worker threads as on_step(repo
 
 
 def step(repo, text):
-  """Tell the GUI what is being done to repo now (shown in the Operation column while the action runs)."""
+  """Tell the GUI what is being done to repo now (shown in the Status column while the action runs)."""
   if on_step:
     on_step(repo, text)
 

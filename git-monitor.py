@@ -1,8 +1,6 @@
 """GitMonitor: show sync status of all git repos under a folder.
 Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
-APP = "GitMonitor"
 VERSION = "1.03"
-import difflib
 import glob
 import hashlib
 import itertools
@@ -19,17 +17,18 @@ if os.name == "nt":
 
 import yaml  # pip install pyyaml
 
-from gitmonitor import gitops
+from gitmonitor import APP, WINDOWS, gitops
+from gitmonitor.diffviewer import DiffWindow
 from gitmonitor.gitops import (NOTHING_TO_COMPARE, GitError, branches, changed_files, committer, content_changed,
-                               diff_rows, diff_tool_args, discard_changes, fetch, find_repos, headline, is_repo,
-                               needs, num, open_diff, pos, pull, push, refresh, reset_upstream, run_parallel,
-                               setup_git, severity, step, switcher, sync)
+                               diff_tool_args, discard_changes, fetch, find_repos, headline, is_repo, needs, num,
+                               open_diff, pos, pull, push, refresh, reset_upstream, run_parallel, setup_git, severity,
+                               step, switcher, sync)
 from gitmonitor.qt import (QAbstractItemView, QApplication, QBuffer, QByteArray, QCheckBox, QColor, QDialog,
-                           QDialogButtonBox, QEvent, QFileDialog, QFont, QFontDatabase, QHBoxLayout, QIcon, QLabel,
-                           QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QObject, QPainter,
-                           QPalette, QPixmap, QPlainTextEdit, QPushButton, QSize, QSplitter, QSystemTrayIcon,
-                           QTextCharFormat, QTextCursor, QTextEdit, QTextFormat, QTimer, QTreeWidget,
-                           QTreeWidgetItem, QVBoxLayout, QWidget, Qt, Signal)
+                           QDialogButtonBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QMenu, QMessageBox,
+                           QPalette, QPushButton, QSize, QSystemTrayIcon, QTimer, QTreeWidget, QTreeWidgetItem,
+                           QVBoxLayout, QWidget, Qt)
+from gitmonitor.widgets import MessageEdit, Relay, Window, fit_lines, glyph
+
 # Settings folder: %APPDATA% on Windows, $XDG_CONFIG_HOME (normally ~/.config) elsewhere
 CONFIG_DIR = (os.environ.get("APPDATA") if os.name == "nt" else None) or \
              os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
@@ -54,7 +53,6 @@ SORT_COLS = {1: "repo", 2: "branch", 3: "ahead", 4: "behind", 5: "dirty", 6: "op
 
 # Start at login. Windows: value in the per-user Run key of the registry (HKEY_CURRENT_USER).
 # Linux: freedesktop autostart entry, honored by GNOME, KDE, XFCE, Cinnamon, ...
-WINDOWS = os.name == "nt"
 AUTOSTART_SUPPORTED = WINDOWS or sys.platform.startswith("linux")
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_FILE = os.path.join(CONFIG_DIR, "autostart", "git-monitor.desktop")
@@ -285,352 +283,6 @@ def set_autostart(on):
         winreg.DeleteValue(k, APP)
       except FileNotFoundError:
         pass
-
-
-# Windows cuts the text of a tray notification off at 255 characters
-NOTIFY_CHARS = 255 if WINDOWS else 1000
-NOTIFY_LINES = 8
-
-
-def fit_lines(lines):
-  """Notification text: as many lines as fit (at most NOTIFY_LINES and NOTIFY_CHARS characters), then
-  "...and N more" for the rest. A single line that is too long by itself is cut off."""
-  for n in range(min(len(lines), NOTIFY_LINES), 0, -1):
-    more = len(lines) - n
-    text = "\n".join(lines[:n] + ([f"...and {more} more"] if more else []))
-    if len(text) <= NOTIFY_CHARS:
-      return text
-  return text[:NOTIFY_CHARS - 3] + "..."
-
-
-def glyph(color, count=None, fg="#ffffff"):
-  """Circle with "git", or with a count: rounded square with a small "git" above that number; fg = text color."""
-  pm = QPixmap(64, 64)
-  pm.fill(Qt.GlobalColor.transparent)
-  p = QPainter(pm)
-  p.setRenderHint(QPainter.RenderHint.Antialiasing)
-  p.setPen(Qt.PenStyle.NoPen)
-  p.setBrush(QColor(color))
-  font = QFont("Segoe UI")
-  font.setBold(True)
-
-  def text(rect, size, s):
-    font.setPixelSize(size)
-    p.setFont(font)
-    p.drawText(rect, Qt.AlignmentFlag.AlignCenter, s)
-
-  if count is None:
-    p.drawEllipse(0, 0, 64, 64)
-    p.setPen(QColor(fg))
-    text(pm.rect().adjusted(0, -4, 0, 0), 30, "git")
-  else:
-    p.drawRoundedRect(0, 0, 64, 64, 12, 12)
-    p.setPen(QColor(fg))
-    number = str(count) if count < 100 else "99+"
-    text(pm.rect().adjusted(0, -4, 0, -38), 24, "git")
-    text(pm.rect().adjusted(0, 18, 0, 0), {1: 46, 2: 40}.get(len(number), 28), number)
-  p.end()
-  return QIcon(pm)
-
-
-class Relay(QObject):
-  done = Signal(object, object)  # (results, callback); emitted from a worker, delivered on the GUI thread
-  diff_failed = Signal(str)      # error of a diff tool run (these run outside the busy mechanism)
-  progress = Signal(str, str)    # (repo, step) of a running action; "" = done with that repo
-
-
-class Window(QMainWindow):
-  hide_on_close = False     # set when there is a tray icon to come back from: closing then asks
-  hide_on_minimize = False  # set when the window has no taskbar button: minimizing hides it to the tray
-
-  def changeEvent(self, e):
-    super().changeEvent(e)
-    # Minimizing goes to the tray: without a taskbar button, a minimized window would end up as a small
-    # bar above the taskbar. Hidden once the state change is done; show_window() restores it.
-    if self.hide_on_minimize and e.type() == QEvent.Type.WindowStateChange and self.isMinimized():
-      QTimer.singleShot(0, self.hide)
-
-  def closeEvent(self, e):
-    if self.hide_on_close:
-      box = QMessageBox(QMessageBox.Icon.Question, APP,
-                        f"Minimize to the tray or quit {APP}?", parent=self)
-      tray_btn = box.addButton("Minimize to tray", QMessageBox.ButtonRole.AcceptRole)
-      quit_btn = box.addButton("Quit", QMessageBox.ButtonRole.DestructiveRole)
-      box.addButton(QMessageBox.StandardButton.Cancel)
-      box.setDefaultButton(tray_btn)
-      box.exec()
-      e.ignore()
-      if box.clickedButton() is tray_btn:
-        self.hide()
-      elif box.clickedButton() is quit_btn:
-        self.hide_on_close = False
-        QApplication.quit()  # sends a new close event, which is now accepted
-    else:
-      e.accept()
-
-
-# Internal diff viewer, always in Meld's colors (whatever the system theme): white background, blue = lines
-# replaced (darker blue = the characters that differ), green = lines added or removed
-DIFF_COLORS = {"change": "#bdddff", "insert": "#d0ffa3"}
-DIFF_INLINE = "#8ac2ff"
-DIFF_STYLE = ("QPlainTextEdit, QListWidget { background-color: #ffffff; color: #000000; "
-              "selection-background-color: #0078d7; selection-color: #ffffff; }")
-INLINE_MAX = 2000  # longer lines get no character-level highlighting (too slow)
-
-
-class Gutter(QWidget):
-  """Line-number area of a DiffPane."""
-  def __init__(self, pane):
-    super().__init__(pane)
-    self.pane = pane
-
-  def paintEvent(self, e):
-    self.pane.paint_gutter(e)
-
-
-class DiffPane(QPlainTextEdit):
-  """One read-only side of the diff viewer, with line numbers: numbers[row], None for a filler row (no number)."""
-  def __init__(self, font):
-    super().__init__()
-    self.setReadOnly(True)
-    self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)  # one row per line: both sides scroll in step
-    self.setFont(font)
-    self.setTabStopDistance(4 * self.fontMetrics().horizontalAdvance(" "))
-    self.numbers = []
-    self.gutter = Gutter(self)
-    self.gutter_width = 0
-    self.updateRequest.connect(self.on_update_request)
-
-  def show_rows(self, texts, numbers, chunks, inline):
-    """texts/numbers per row; chunks = [(first row, last row, kind)]; inline = [(row, start, end)] in characters."""
-    self.numbers = numbers
-    self.setPlainText("\n".join(texts))
-    digits = len(str(max((n for n in numbers if n), default=1)))
-    self.gutter_width = (digits + 1) * self.fontMetrics().horizontalAdvance("9") + 8
-    self.setViewportMargins(self.gutter_width, 0, 0, 0)
-    self.resizeEvent(None)
-    doc, sels = self.document(), []
-
-    def selection(cursor, color, full):
-      sel = QTextEdit.ExtraSelection()
-      fmt = QTextCharFormat()
-      fmt.setBackground(QColor(color))
-      if full:
-        fmt.setProperty(QTextFormat.Property.FullWidthSelection, True)
-      sel.cursor, sel.format = cursor, fmt
-      sels.append(sel)
-
-    for first, last, kind in chunks:  # one selection per chunk: painting cost grows with the number of selections
-      cursor = QTextCursor(doc.findBlockByNumber(first))
-      cursor.setPosition(doc.findBlockByNumber(last).position(), QTextCursor.MoveMode.KeepAnchor)
-      selection(cursor, DIFF_COLORS[kind], True)
-    for row, start, end in inline:  # after the chunks, so they're painted on top
-      pos = doc.findBlockByNumber(row).position()
-      cursor = QTextCursor(doc)
-      cursor.setPosition(pos + start)
-      cursor.setPosition(pos + end, QTextCursor.MoveMode.KeepAnchor)
-      selection(cursor, DIFF_INLINE, False)
-    self.setExtraSelections(sels)
-    self.gutter.update()
-
-  def resizeEvent(self, e):
-    if e is not None:
-      super().resizeEvent(e)
-    r = self.contentsRect()
-    self.gutter.setGeometry(r.left(), r.top(), self.gutter_width, r.height())
-
-  def on_update_request(self, rect, dy):
-    if dy:
-      self.gutter.scroll(0, dy)
-    else:
-      self.gutter.update(0, rect.y(), self.gutter.width(), rect.height())
-
-  def paint_gutter(self, e):
-    p = QPainter(self.gutter)
-    p.fillRect(e.rect(), QColor("#f0f0f0"))
-    p.setPen(QColor("#808080"))
-    p.setFont(self.font())
-    block = self.firstVisibleBlock()
-    top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
-    height = self.fontMetrics().height()
-    while block.isValid() and top <= e.rect().bottom():
-      n = block.blockNumber()
-      if n < len(self.numbers) and self.numbers[n] is not None:
-        p.drawText(0, int(top), self.gutter_width - 6, height, Qt.AlignmentFlag.AlignRight, str(self.numbers[n]))
-      top += self.blockBoundingRect(block).height()
-      block = block.next()
-    p.end()
-
-
-def utf16_len(s):
-  """Length of s in UTF-16 code units, the positions Qt counts in (characters outside the BMP count twice)."""
-  return len(s.encode("utf-16-le")) // 2
-
-
-def inline_ranges(a, b):
-  """The character ranges that differ between replaced line a and its replacement b: ([(start, end)] in a, in b)."""
-  if len(a) > INLINE_MAX or len(b) > INLINE_MAX:
-    return [], []
-  ra, rb = [], []
-  for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-    if tag != "equal":
-      if a2 > a1:
-        ra.append((utf16_len(a[:a1]), utf16_len(a[:a2])))
-      if b2 > b1:
-        rb.append((utf16_len(b[:b1]), utf16_len(b[:b2])))
-  return ra, rb
-
-
-class MessageEdit(QPlainTextEdit):
-  """Commit message box; Ctrl+Enter calls submit (a button shortcut doesn't work: the text box takes the key)."""
-  def __init__(self, submit):
-    super().__init__()
-    self.submit = submit
-
-  def keyPressEvent(self, e):
-    if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
-      self.submit()
-    else:
-      super().keyPressEvent(e)
-
-
-class DiffWindow(QWidget):
-  """Internal diff viewer for one repo: its uncommitted changes to tracked files (staged and unstaged, against
-  HEAD). Changed files on the left; the selected file side by side (HEAD | working tree) on the right."""
-  windows = set()  # the open ones, so they aren't garbage collected
-
-  def __init__(self, repo, name):
-    super().__init__(None, Qt.WindowType.Window)
-    self.repo = repo
-    self.files = []
-    self.chunks = []  # first row of each change, for Previous/Next change
-    self.chunk = -1
-    self.setWindowTitle(f"{APP} - Diff - {name}")
-    self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-    self.setStyleSheet(DIFF_STYLE)
-    font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-    if WINDOWS:
-      font = QFont("Consolas", 10)
-    self.file_list = QListWidget()
-    self.file_list.currentRowChanged.connect(self.show_file)
-    self.left, self.right = DiffPane(font), DiffPane(font)
-    for a, b in ((self.left, self.right), (self.right, self.left)):  # scroll both sides together
-      a.verticalScrollBar().valueChanged.connect(b.verticalScrollBar().setValue)
-      a.horizontalScrollBar().valueChanged.connect(b.horizontalScrollBar().setValue)
-    self.left_name, self.right_name, self.note = QLabel(), QLabel(), QLabel()
-    self.prev_btn, self.next_btn = QPushButton("Previous change"), QPushButton("Next change")
-    self.prev_btn.setShortcut("Alt+Up")
-    self.next_btn.setShortcut("Alt+Down")
-    self.prev_btn.setToolTip("Alt+Up")
-    self.next_btn.setToolTip("Alt+Down")
-    self.prev_btn.clicked.connect(lambda: self.go_chunk(self.chunk - 1))
-    self.next_btn.clicked.connect(lambda: self.go_chunk(self.chunk + 1))
-    refresh_btn = QPushButton("Refresh")
-    refresh_btn.setShortcut("F5")
-    refresh_btn.setToolTip("Read the changes again (F5)")
-    refresh_btn.clicked.connect(self.reload)
-    buttons = QHBoxLayout()
-    buttons.addWidget(QLabel(repo))
-    buttons.addStretch()
-    for b in (self.prev_btn, self.next_btn, refresh_btn):
-      buttons.addWidget(b)
-    names = QHBoxLayout()
-    names.addWidget(self.left_name, 1)
-    names.addWidget(self.right_name, 1)
-    panes = QSplitter()
-    panes.addWidget(self.left)
-    panes.addWidget(self.right)
-    side = QWidget()
-    side_layout = QVBoxLayout(side)
-    side_layout.setContentsMargins(0, 0, 0, 0)
-    side_layout.addLayout(names)
-    side_layout.addWidget(self.note)
-    side_layout.addWidget(panes, 1)
-    split = QSplitter()
-    split.addWidget(self.file_list)
-    split.addWidget(side)
-    split.setStretchFactor(1, 1)
-    split.setSizes([250, 1150])
-    layout = QVBoxLayout(self)
-    layout.addLayout(buttons)
-    layout.addWidget(split, 1)
-    self.resize(1400, 850)
-    DiffWindow.windows.add(self)
-    self.reload()
-
-  def closeEvent(self, e):
-    DiffWindow.windows.discard(self)
-    super().closeEvent(e)
-
-  def reload(self):
-    """(Re)read the changed files; keeps the selected file when it is still changed."""
-    current = self.file_list.currentItem().text() if self.file_list.currentItem() else None
-    try:
-      self.files = changed_files(self.repo)
-    except GitError as e:
-      self.files = []
-      self.file_list.clear()
-      self.show_file(-1, headline(str(e)))
-      return
-    self.file_list.blockSignals(True)
-    self.file_list.clear()
-    for status, old, new in self.files:
-      it = QListWidgetItem(f"{status}  {old} -> {new}" if old != new else f"{status}  {new}")
-      it.setForeground(QColor({"A": "#007000", "D": "#c00000"}.get(status, "#000000")))
-      it.setToolTip({"M": "Modified", "A": "Added", "D": "Deleted", "R": "Renamed", "C": "Copied",
-                     "T": "Type changed"}.get(status, status))
-      self.file_list.addItem(it)
-    self.file_list.blockSignals(False)
-    texts = [self.file_list.item(i).text() for i in range(self.file_list.count())]
-    row = texts.index(current) if current in texts else 0 if texts else -1
-    self.file_list.setCurrentRow(row)
-    self.show_file(row, "" if texts else "No uncommitted changes to tracked files")
-
-  def show_file(self, row, note=""):
-    rows = []
-    if 0 <= row < len(self.files):
-      status, old, new = self.files[row]
-      self.left_name.setText("HEAD: " + ("(new file)" if status == "A" else old))
-      self.right_name.setText("Working tree: " + ("(deleted)" if status == "D" else new))
-      try:
-        rows, note = diff_rows(self.repo, old, new)
-      except GitError as e:
-        note = headline(str(e))
-    else:
-      self.left_name.setText("")
-      self.right_name.setText("")
-    self.note.setText(note)
-    self.note.setVisible(bool(note))
-    chunks, inline_left, inline_right = [], [], []
-    for i, (kind, ln, lt, rn, rt) in enumerate(rows):
-      if kind == "same":
-        continue
-      if chunks and chunks[-1][1] == i - 1 and chunks[-1][2] == kind:
-        chunks[-1][1] = i
-      else:
-        chunks.append([i, i, kind])
-      if kind == "change" and ln is not None and rn is not None:
-        ra, rb = inline_ranges(lt, rt)
-        inline_left += [(i, s, e) for s, e in ra]
-        inline_right += [(i, s, e) for s, e in rb]
-    self.left.show_rows([r[2] for r in rows], [r[1] for r in rows], chunks, inline_left)
-    self.right.show_rows([r[4] for r in rows], [r[3] for r in rows], chunks, inline_right)
-    self.chunks = [c[0] for c in chunks]
-    self.chunk = -1
-    self.go_chunk(0)
-
-  def showEvent(self, e):
-    super().showEvent(e)
-    self.go_chunk(self.chunk)  # the first change was scrolled to before the window had its real height
-
-  def go_chunk(self, n):
-    """Scroll change n (index into self.chunks) to a third of the window height."""
-    if 0 <= n < len(self.chunks):
-      self.chunk = n
-      visible = self.left.viewport().height() // max(1, self.left.fontMetrics().height())
-      self.left.verticalScrollBar().setValue(max(0, self.chunks[n] - visible // 3))
-    self.prev_btn.setEnabled(self.chunk > 0)
-    self.next_btn.setEnabled(self.chunk < len(self.chunks) - 1)
 
 
 def main():

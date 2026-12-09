@@ -13,10 +13,10 @@ import yaml  # pip install pyyaml
 
 from gitmonitor import APP, CONFIG_DIR, VERSION, WINDOWS, gitops
 from gitmonitor.diffviewer import DiffWindow
-from gitmonitor.gitops import (NOTHING_TO_COMPARE, GitError, branches, changed_files, committer, content_changed,
-                               diff_tool_args, discard_changes, fetch, find_repos, headline, is_repo, needs, num,
-                               open_diff, pos, pull, push, refresh, reset_upstream, run_parallel, setup_git, severity,
-                               step, switcher, sync)
+from gitmonitor.gitops import (NOTHING_TO_COMPARE, GitError, branches, catch_up, changed_files, committer,
+                               content_changed, diff_tool_args, discard_changes, fetch, find_repos, headline, is_repo,
+                               needs, num, open_diff, pos, pull, push, refresh, reset_upstream, run_parallel, setup_git,
+                               severity, step, switcher, sync)
 from gitmonitor.qt import (QAbstractItemView, QApplication, QCheckBox, QColor, QDialog, QDialogButtonBox, QFileDialog,
                            QHBoxLayout, QLabel, QMenu, QMessageBox, QPalette, QPlainTextEdit, QPushButton, QSize,
                            QSystemTrayIcon, QTimer, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
@@ -642,16 +642,43 @@ def main():
   tree.itemChanged.connect(on_item_changed)
   header.sectionClicked.connect(on_header_click)
   tree.customContextMenuRequested.connect(on_context_menu)
-  def refresh_and_diff(p):
-    """Double-click: re-read the repo's status first, so the diff (or "no uncommitted changes") is up to date."""
+  def ask_pull_then_diff(p):
+    """After the double-click's fetch: when the repo is behind, ask whether to pull the incoming commits in
+    first, then open the diff (Cancel opens nothing)."""
+    r = rows[p]
+    if not pos(r[4]) or r[6]:
+      show_diffs([p])
+      return
+    n = num(r[4])
+    box = QMessageBox(QMessageBox.Icon.Question, "Diff",
+                      f"{rel(p)}:\n{n} incoming commit{'' if n == 1 else 's'} on the upstream branch.\n\n"
+                      "Pull them in before showing the diff?", parent=win)
+    pull_btn = box.addButton("Pull", QMessageBox.ButtonRole.YesRole)
+    skip_btn = box.addButton("Don't pull", QMessageBox.ButtonRole.NoRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(pull_btn)
+    box.setEscapeButton(cancel)
+    box.exec()
+    if box.clickedButton() is skip_btn:
+      show_diffs([p])
+    elif box.clickedButton() is pull_btn:
+      if busy:  # a background refresh started while the dialog was open
+        info.setText("Not pulled: another action was still running, please try again")
+        return
+      # already fetched: only catch up (catch_up only reads the ahead count of the row)
+      run(lambda q: catch_up(repo=q, s=rows[q]), [p], apply=lambda res: (apply_rows(res), show_diffs([p])))
+
+  def fetch_and_diff(p):
+    """Double-click: fetch the repo first, offer to pull incoming commits, then open the diff (or "no uncommitted
+    changes"), on the status as it is then."""
     if busy:
       info.setText("No diff: another action was still running, please try again")
       return
-    run(refresh, [p], apply=lambda res: (apply_rows(res, keep_errors=True), show_diffs([p])), keep_errors=True)
+    run(fetch, [p], apply=lambda res: (apply_rows(res), ask_pull_then_diff(p)))
 
-  # double-click on a repo = refresh it, then "Open in diff tool"; not on the ✓ column, where fast clicking toggles
-  # the tick
-  tree.itemDoubleClicked.connect(lambda it, col: refresh_and_diff(it.data(0, PATH_ROLE)) if col else None)
+  # double-click on a repo = fetch it, offer to pull, then "Open in diff tool"; not on the ✓ column, where fast
+  # clicking toggles the tick
+  tree.itemDoubleClicked.connect(lambda it, col: fetch_and_diff(it.data(0, PATH_ROLE)) if col else None)
 
   # Tray and window icon, colored like the rows: a square in the color of the most serious problem among the
   # selected repos (red = error/diverged, orange = ahead/behind, yellow = only uncommitted changes) with the

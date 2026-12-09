@@ -163,7 +163,8 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
   otherwise WinMerge or Meld when installed. Files you change and save there on the working-tree
   side are copied back into the repo when you close the tool. When git lists changes whose content
   is the same as the last commit (e.g. only CRLF line endings), it says so instead of opening an
-  empty compare. Double-clicking a repo (outside the ✓ column) does the same for that repo.
+  empty compare. Double-clicking a repo (outside the ✓ column) first refreshes its status, then does the same for
+  that repo.
 - **Reset to upstream**: fetch, then `git reset --hard` to the upstream branch, discarding local
   commits and uncommitted changes to tracked files (untracked files are kept). Always asks first,
   listing what each repo would lose; if the fetch fails, nothing is reset.

@@ -642,8 +642,16 @@ def main():
   tree.itemChanged.connect(on_item_changed)
   header.sectionClicked.connect(on_header_click)
   tree.customContextMenuRequested.connect(on_context_menu)
-  # double-click on a repo = "Open in diff tool"; not on the ✓ column, where fast clicking toggles the tick
-  tree.itemDoubleClicked.connect(lambda it, col: show_diffs([it.data(0, PATH_ROLE)]) if col else None)
+  def refresh_and_diff(p):
+    """Double-click: re-read the repo's status first, so the diff (or "no uncommitted changes") is up to date."""
+    if busy:
+      info.setText("No diff: another action was still running, please try again")
+      return
+    run(refresh, [p], apply=lambda res: (apply_rows(res, keep_errors=True), show_diffs([p])), keep_errors=True)
+
+  # double-click on a repo = refresh it, then "Open in diff tool"; not on the ✓ column, where fast clicking toggles
+  # the tick
+  tree.itemDoubleClicked.connect(lambda it, col: refresh_and_diff(it.data(0, PATH_ROLE)) if col else None)
 
   # Tray and window icon, colored like the rows: a square in the color of the most serious problem among the
   # selected repos (red = error/diverged, orange = ahead/behind, yellow = only uncommitted changes) with the

@@ -69,7 +69,7 @@ def main():
     light.setColor(QPalette.ColorRole.Highlight, QColor("#308cc6"))
   app.setPalette(light)
   if WINDOWS:
-    register_app_id(glyph("#2e9e4f"))
+    register_app_id(glyph("#3ad13a"))
     proc = relaunch(script=SCRIPT)
     if proc:
       # Wait for it instead of exiting: whoever started this process (eg. VS Code) may kill all its child
@@ -684,7 +684,7 @@ def main():
   # selected repos (red = error/diverged, orange = ahead/behind, yellow = only uncommitted changes) with the
   # number of selected repos that have a problem; green circle = all synced and clean, grey = unknown.
   icon_colors = {3: ("#d93636", "#ffffff"), 2: ("#e07b00", "#ffffff"), 1: ("#f0c000", "#000000")}
-  images = {None: glyph("#888888"), 0: glyph("#2e9e4f")}
+  images = {None: glyph("#888888"), 0: glyph("#3ad13a")}
 
   def update_tray():
     sel = [rows[p] for p in repos if p in selected]

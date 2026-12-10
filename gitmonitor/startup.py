@@ -103,7 +103,7 @@ def icon_images():
     data = QByteArray()
     buf = QBuffer(data)
     buf.open(QBuffer.OpenModeFlag.WriteOnly)
-    glyph("#2e9e4f").pixmap(size, size).save(buf, "PNG")
+    glyph("#3ad13a").pixmap(size, size).save(buf, "PNG")
     images.append((size, bytes(data)))
   return images
 

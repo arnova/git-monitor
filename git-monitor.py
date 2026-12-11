@@ -1,5 +1,17 @@
-"""GitMonitor: show sync status of all git repos under a folder.
-Settings: %APPDATA%\\git-monitor.yaml (Windows), ~/.config/git-monitor.yaml (Linux)"""
+#!/usr/bin/env python3
+
+""" GitMonitor - Show The Sync Status Of All Git Repos Under A Folder """
+# (C) Copyright 2026 Arno van Amersfoort
+#
+# Written by        : Arno van Amersfoort
+# Dependencies      : gitmonitor (gitops, diffviewer, qt, startup, widgets), git
+#                     pip: pyside6 (or pyside2), pyyaml
+# Python Version    : 3
+# Initial date      : December 4, 2026
+# Last Modified     : December 11, 2026
+# NOTES             : Settings are stored in %APPDATA%\git-monitor.yaml (Windows) or
+#                     ~/.config/git-monitor.yaml (Linux)
+
 import os
 import shutil
 import subprocess
@@ -688,9 +700,12 @@ def main():
 
   def update_tray():
     sel = [rows[p] for p in repos if p in selected]
-    levels = [severity(r) for r in sel]
+    # Repos whose status is not read yet ("...") don't count: the icon shows the problems found so far as soon as
+    # each repo is read; green only once all are read and clean, grey while none has a problem but some are unread
+    unread = sum(1 for r in sel if r[2] == "...")
+    levels = [severity(r) for r in sel if r[2] != "..."]
     n = sum(1 for v in levels if v)
-    state = None if not sel or any(r[2] == "..." for r in sel) else (max(levels), n) if n else 0
+    state = (max(levels), n) if n else None if not sel or unread else 0
     if state not in images:
       color, fg = icon_colors[state[0]]
       images[state] = glyph(color, n, fg)
@@ -704,7 +719,8 @@ def main():
     tray.setToolTip(f"{APP}: " + ("no repos selected" if not sel else
                                   "reading status..." if state is None else
                                   f"{n} of {len(sel)} selected repos need attention: " + ", ".join(parts) if n else
-                                  f"all {len(sel)} selected repos synced and clean"))
+                                  f"all {len(sel)} selected repos synced and clean")
+                    + (f" (status of {unread} not read yet)" if n and unread else ""))
 
   def show_window():
     nonlocal fitted

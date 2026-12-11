@@ -234,9 +234,10 @@ The tray icon (and the window icon) uses the row colors for the ticked repos:
 
 - **Square with "git" and a number**: that many ticked repos need attention. The color is the most
   serious one among them: **red** (git error or diverged), **orange** (ahead or behind) or
-  **yellow** (only uncommitted changes)
+  **yellow** (only uncommitted changes). Shown as soon as a repo with a problem is read, while the
+  status of other repos is still being read
 - **Green circle with "git"**: all ticked repos are in sync and clean
-- **Grey circle with "git"**: status still being read, or no repos ticked
+- **Grey circle with "git"**: status still being read and no problem found yet, or no repos ticked
 
 Hover the icon for a summary per color; click it to show the window. Its right-click menu has Show window, Sync selected, Fetch selected,
 Start with Windows (Linux: Start at login) and Quit. On Linux, see

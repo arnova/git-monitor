@@ -157,8 +157,9 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
   built-in diff viewer: the changed files on the left (untracked files are not shown), the selected
   file side by side (last commit | working tree) with line numbers, in Meld's colors: blue for
   changed lines (darker blue for the characters that differ), green for added or removed lines.
-  **Previous change** / **Next change** (Alt+Up / Alt+Down) jump between changes, **Refresh** (F5)
-  reads them again. The built-in viewer is read-only. With `diff_viewer: external` in the settings,
+  **Previous change** / **Next change** (Alt+Up / Alt+Down) jump between changes, **Show whitespace**
+  (Ctrl+W) shows spaces as dots and tabs as arrows (on by default; `diff_show_whitespace: false` in
+  the settings turns it off at the start), **Refresh** (F5) reads them again. The built-in viewer is read-only. With `diff_viewer: external` in the settings,
   it opens a folder compare in an external diff tool instead: git's `diff.tool` setting when set,
   otherwise WinMerge or Meld when installed. Files you change and save there on the working-tree
   side are copied back into the repo when you close the tool. When git lists changes whose content
@@ -275,6 +276,7 @@ refresh_minutes: 5  # local status check interval (0 = off)
 fetch_minutes: 30   # background fetch interval for ticked repos (0 = off, also at startup)
 notify: true        # desktop notification for new commits or errors found by background checks
 diff_viewer: internal  # internal (built-in viewer) or external (diff.tool, WinMerge or Meld)
+diff_show_whitespace: true  # built-in viewer shows spaces as dots and tabs as arrows
 commit_push: true   # Push after commit ticked in the Commit dialog (the last choice is kept)
 sort:               # remembered sort order (absent = default order)
   column: behind
@@ -284,5 +286,5 @@ repos: [...]        # cached repo list; refreshed by "Rescan folders"
 selected: [...]     # ticked repos
 ```
 
-You can edit `root`, `depth`, the intervals, `notify` and `diff_viewer` by hand, but only while GitMonitor is closed, because it rewrites
+You can edit `root`, `depth`, the intervals, `notify`, `diff_viewer` and `diff_show_whitespace` by hand, but only while GitMonitor is closed, because it rewrites
 the file (comments are not kept).

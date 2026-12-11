@@ -1,11 +1,12 @@
 """GitMonitor's internal diff viewer: the uncommitted changes of a repo side by side, in Meld's colors."""
 import difflib
+import re
 
 from gitmonitor import APP, WINDOWS
 from gitmonitor.gitops import changed_files, diff_rows, GitError, headline
 from gitmonitor.qt import (QColor, QFont, QFontDatabase, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPainter,
-                           QPlainTextEdit, QPushButton, QSplitter, Qt, QTextCharFormat, QTextCursor, QTextEdit,
-                           QTextFormat, QVBoxLayout, QWidget)
+                           QPlainTextEdit, QPushButton, QSplitter, QSyntaxHighlighter, Qt, QTextCharFormat, QTextCursor, QTextEdit,
+                           QTextFormat, QTextOption, QVBoxLayout, QWidget)
 
 
 # Internal diff viewer, always in Meld's colors (whatever the system theme): white background, blue = lines
@@ -14,6 +15,7 @@ DIFF_COLORS = {"change": "#bdddff", "insert": "#d0ffa3"}
 DIFF_INLINE = "#8ac2ff"
 DIFF_STYLE = ("QPlainTextEdit, QListWidget { background-color: #ffffff; color: #000000; "
               "selection-background-color: #0078d7; selection-color: #ffffff; }")
+DIFF_WHITESPACE = "#b0b0b0"  # color of the space/tab markers (Show whitespace)
 INLINE_MAX = 2000  # longer lines get no character-level highlighting (too slow)
 
 
@@ -27,6 +29,20 @@ class Gutter(QWidget):
     self.pane.paint_gutter(e)
 
 
+class WhitespaceHighlighter(QSyntaxHighlighter):
+  """Grays spaces and tabs, so the markers Qt draws for them (ShowTabsAndSpaces) are gray, not in the text color."""
+  def __init__(self):
+    super().__init__(None)
+    self.fmt = QTextCharFormat()
+    self.fmt.setForeground(QColor(DIFF_WHITESPACE))
+
+  def highlightBlock(self, text):
+    bmp = utf16_len(text) == len(text)  # Qt positions are in UTF-16 units: only convert when they differ
+    for m in re.finditer(r"[ \t]+", text):
+      start = m.start() if bmp else utf16_len(text[:m.start()])
+      self.setFormat(start, len(m.group()), self.fmt)  # spaces and tabs are 1 unit each
+
+
 class DiffPane(QPlainTextEdit):
   """One read-only side of the diff viewer, with line numbers: numbers[row], None for a filler row (no number)."""
   def __init__(self, font):
@@ -38,7 +54,17 @@ class DiffPane(QPlainTextEdit):
     self.numbers = []
     self.gutter = Gutter(self)
     self.gutter_width = 0
+    self.highlighter = WhitespaceHighlighter()
     self.updateRequest.connect(self.on_update_request)
+
+  def set_show_whitespace(self, on):
+    """Draw spaces as dots and tabs as arrows (the text itself is unchanged; kept across setPlainText)."""
+    doc = self.document()
+    opt = doc.defaultTextOption()
+    flags = opt.flags()
+    opt.setFlags(flags | QTextOption.Flag.ShowTabsAndSpaces if on else flags & ~QTextOption.Flag.ShowTabsAndSpaces)
+    doc.setDefaultTextOption(opt)
+    self.highlighter.setDocument(doc if on else None)
 
   def show_rows(self, texts, numbers, chunks, inline):
     """texts/numbers per row; chunks = [(first row, last row, kind)]; inline = [(row, start, end)] in characters."""
@@ -125,7 +151,7 @@ class DiffWindow(QWidget):
   HEAD). Changed files on the left; the selected file side by side (HEAD | working tree) on the right."""
   windows = set()  # the open ones, so they aren't garbage collected
 
-  def __init__(self, repo, name):
+  def __init__(self, repo, name, show_whitespace=True):
     super().__init__(None, Qt.WindowType.Window)
     self.repo = repo
     self.files = []
@@ -151,6 +177,13 @@ class DiffWindow(QWidget):
     self.next_btn.setToolTip("Alt+Down")
     self.prev_btn.clicked.connect(lambda: self.go_chunk(self.chunk - 1))
     self.next_btn.clicked.connect(lambda: self.go_chunk(self.chunk + 1))
+    ws_btn = QPushButton("Show whitespace")
+    ws_btn.setCheckable(True)
+    ws_btn.setShortcut("Ctrl+W")
+    ws_btn.setToolTip("Show spaces as dots and tabs as arrows (Ctrl+W)")
+    ws_btn.toggled.connect(self.set_show_whitespace)
+    ws_btn.setChecked(show_whitespace)
+    self.set_show_whitespace(show_whitespace)
     refresh_btn = QPushButton("Refresh")
     refresh_btn.setShortcut("F5")
     refresh_btn.setToolTip("Read the changes again (F5)")
@@ -158,7 +191,7 @@ class DiffWindow(QWidget):
     buttons = QHBoxLayout()
     buttons.addWidget(QLabel(repo))
     buttons.addStretch()
-    for b in (self.prev_btn, self.next_btn, refresh_btn):
+    for b in (self.prev_btn, self.next_btn, ws_btn, refresh_btn):
       buttons.addWidget(b)
     names = QHBoxLayout()
     names.addWidget(self.left_name, 1)
@@ -183,6 +216,10 @@ class DiffWindow(QWidget):
     self.resize(1400, 850)
     DiffWindow.windows.add(self)
     self.reload()
+
+  def set_show_whitespace(self, on):
+    for pane in (self.left, self.right):
+      pane.set_show_whitespace(on)
 
   def closeEvent(self, e):
     DiffWindow.windows.discard(self)

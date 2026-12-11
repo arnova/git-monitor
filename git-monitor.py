@@ -46,6 +46,7 @@ HEADER = """\
 #   fetch_minutes:   fetch the ticked repos this often (default 30, 0 = off, also at startup)
 #   notify: desktop notification when a background check finds new commits or errors (default true)
 #   diff_viewer: internal (default) or external (git's diff.tool setting, else WinMerge or Meld)
+#   diff_show_whitespace: built-in diff viewer shows spaces as dots and tabs as arrows (default true)
 #   commit_push: "Push after commit" ticked in the Commit dialog (default true; the app keeps the last choice)
 # The rest is kept by the app: repos = cached list (refresh with "Rescan folders"),
 # selected = repos ticked for syncing, scanned_root = the root that "repos" was built from,
@@ -106,6 +107,7 @@ def main():
   commit_push = cfg.get("commit_push", True) is not False
   diff_viewer = str(cfg.get("diff_viewer", "internal")).strip().lower()
   external_diff = diff_viewer == "external"
+  diff_whitespace = cfg.get("diff_show_whitespace", True) is not False
   root_cfg = cfg.get("root")
   if not root_cfg:  # nothing configured yet: ask once
     root_cfg = QFileDialog.getExistingDirectory(None, "Folder containing your git repos")
@@ -264,7 +266,7 @@ def main():
   def save():
     data = {"root": root_cfg, "depth": depth, "refresh_minutes": refresh_minutes, "fetch_minutes": fetch_minutes,
             "notify": notify_on, "diff_viewer": "external" if external_diff else "internal",
-            "commit_push": commit_push}
+            "diff_show_whitespace": diff_whitespace, "commit_push": commit_push}
     if sort_col is not None:
       data["sort"] = {"column": SORT_COLS[sort_col], "descending": sort_desc}
     data.update({"scanned_root": root_dir, "repos": repos, "selected": sorted(selected)})
@@ -356,7 +358,7 @@ def main():
     if not external_diff:
       for p in dirty:
         if content_changed(p):
-          DiffWindow(p, rel(p)).show()
+          DiffWindow(p, rel(p), show_whitespace=diff_whitespace).show()
         else:
           QMessageBox.warning(win, "Diff", f"{rel(p)}:\n{NOTHING_TO_COMPARE}")
       info.setText(f"Opened the diff viewer for {len(dirty)} repo{'' if len(dirty) == 1 else 's'}" +

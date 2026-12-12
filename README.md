@@ -4,6 +4,8 @@ A small tray app for Windows and Linux that shows the sync status of all git rep
 folder, so you can see at a glance which repos are ahead of or behind their upstream, have local
 changes, or have errors, and fetch, pull or switch branches in one go.
 
+![GitMonitor main window](docs/screenshot.png)
+
 ## Requirements
 
 - Python 3.10 or newer

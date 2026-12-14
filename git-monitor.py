@@ -8,7 +8,7 @@
 #                     pip: pyside6 (or pyside2), pyyaml
 # Python Version    : 3
 # Initial date      : December 4, 2026
-# Last Modified     : December 11, 2026
+# Last Modified     : December 14, 2026
 # NOTES             : Settings are stored in %APPDATA%\git-monitor.yaml (Windows) or
 #                     ~/.config/git-monitor.yaml (Linux)
 
@@ -562,6 +562,11 @@ def main():
                  + 2 * tree.frameWidth(),
                  header.height() + tree.topLevelItemCount() * max(tree.sizeHintForRow(0), 1)
                  + 2 * tree.frameWidth())
+    # Status column at its target width before the resize: it stretches to the window's width, and when the window
+    # shrinks it would still have the old width when Qt picks the scrollbars. A horizontal one then hides the last
+    # row, so a vertical one appears too, and each keeps the other (with smaller fonts the window shrinks from its
+    # start size)
+    tree.setColumnWidth(6, status_w)
     screen = (win.screen() or app.primaryScreen()).availableGeometry()
     frame = win.frameGeometry().size() - win.size()  # title bar and borders
     largest = screen.size() - frame

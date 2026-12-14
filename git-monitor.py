@@ -695,6 +695,33 @@ def main():
       return
     run(fetch, [p], apply=lambda res: (apply_rows(res), ask_pull_then_diff(p)))
 
+  def ask_fetch_first(fn, what):
+    """Sync/Pull/Push selected: ask whether to fetch the ticked repos first, then run fn on them (Don't fetch,
+    the default, uses the state of the last fetch; Cancel does nothing)."""
+    targets = chosen()
+    if busy or not targets:
+      run(fn=fn, targets=targets)  # shows "No repos selected", or does nothing while another action runs
+      return
+    if not win.isVisible():  # from the tray
+      show_window()
+    n = len(targets)
+    box = QMessageBox(QMessageBox.Icon.Question, what,
+                      f"Fetch the {n} selected repo{'' if n == 1 else 's'} first?\n\n"
+                      "Without a fetch, the state of the last fetch is used.", parent=win)
+    fetch_btn = box.addButton("Fetch first", QMessageBox.ButtonRole.YesRole)
+    skip_btn = box.addButton("Don't fetch", QMessageBox.ButtonRole.NoRole)
+    cancel = box.addButton(QMessageBox.StandardButton.Cancel)
+    box.setDefaultButton(skip_btn)
+    box.setEscapeButton(cancel)
+    box.exec()
+    if box.clickedButton() not in (fetch_btn, skip_btn):
+      return
+    if busy:  # a background refresh started while the dialog was open
+      info.setText(f"No {what.lower()}: another action was still running, please try again")
+      return
+    fetch_first = box.clickedButton() is fetch_btn
+    run(fn=lambda p: fn(repo=p, fetch_first=fetch_first), targets=targets)
+
   # double-click on a repo = fetch it, offer to pull, then "Open in diff tool"; not on the ✓ column, where fast
   # clicking toggles the tick
   tree.itemDoubleClicked.connect(lambda it, col: fetch_and_diff(it.data(0, PATH_ROLE)) if col else None)
@@ -760,7 +787,7 @@ def main():
     tray = QSystemTrayIcon(images[None])
     tray_menu = QMenu()
     tray_menu.addAction("Show window", show_window)
-    tray_menu.addAction("Sync selected", lambda: run(sync, chosen()))
+    tray_menu.addAction("Sync selected", lambda: ask_fetch_first(fn=sync, what="Sync"))
     tray_menu.addAction("Fetch selected", lambda: run(fetch, chosen()))
     tray_menu.addSeparator()
     if AUTOSTART_SUPPORTED:
@@ -792,9 +819,9 @@ def main():
       timers.append(t)
 
   for text, cmd in (("Refresh", refresh_status),
-                    ("Sync selected", lambda: run(sync, chosen())),
-                    ("Pull selected (ff-only)", lambda: run(pull, chosen())),
-                    ("Push selected", lambda: run(push, chosen())),
+                    ("Sync selected", lambda: ask_fetch_first(fn=sync, what="Sync")),
+                    ("Pull selected (ff-only)", lambda: ask_fetch_first(fn=pull, what="Pull")),
+                    ("Push selected", lambda: ask_fetch_first(fn=push, what="Push")),
                     ("Fetch selected", lambda: run(fetch, chosen())),
                     ("Rescan folders", lambda: run(fn=lambda r: find_repos(r, depth), targets=[root_dir],
                                                    apply=apply_scan, live=False))):

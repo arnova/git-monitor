@@ -193,6 +193,12 @@ Ticking a checkbox on a row that is part of a multi-row selection ticks or untic
 - **Sync selected**: Sync (see above) for the ticked repos
 - **Pull selected (ff-only)**: Pull (see above) for the ticked repos
 - **Push selected**: `git push` for ticked repos that are ahead
+
+These three first ask whether to fetch the ticked repos (**Fetch first** / **Don't fetch** /
+Cancel). **Don't fetch** is the default: it uses the state of the last fetch, so Pull and Sync only
+bring in commits that were already fetched (by Fetch or the background fetch). **Fetch first** also
+makes Push fetch before it pushes, so the counts are current; a push onto newer remote commits is
+rejected by git and its error shown. The tray icon's Sync selected asks the same (it opens the window).
 - **Fetch selected**: `git fetch` for the ticked repos
 - **Rescan folders**: search the root folder again for added or removed repos. A repo whose folder
   was deleted also drops out of the list by itself at startup and on every refresh.

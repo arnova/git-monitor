@@ -230,9 +230,9 @@ def catch_up(repo, s):
   return status(repo, attempt(repo, "merge", "--ff-only", "--quiet", "@{u}"))
 
 
-def pull(repo):
-  """Fetch, then catch up if behind."""
-  s = fetch(repo)
+def pull(repo, fetch_first=True):
+  """Fetch (unless fetch_first is off: then the last fetched state is used), then catch up if behind."""
+  s = fetch(repo) if fetch_first else status(repo)
   if pos(s[4]) and not s[6]:
     s = catch_up(repo, s)
   return s
@@ -256,8 +256,10 @@ def discard_changes(repo):
   return status(repo, err)
 
 
-def push(repo):
-  s = status(repo)
+def push(repo, fetch_first=False):
+  """Push when ahead; fetch_first: fetch before, so the ahead/behind counts are current (a push onto newer
+  remote commits is rejected by git and its error shown)."""
+  s = fetch(repo) if fetch_first else status(repo)
   if pos(s[3]) and not s[6]:
     step(repo=repo, text="pushing...")
     s = status(repo, attempt(repo, "push", "--quiet"))
@@ -277,10 +279,11 @@ def committer(message, then_push):
   return commit
 
 
-def sync(repo):
-  """Fetch, catch up if behind, then push if ahead. Diverged branches stop at the (failing) pull; after a force
-  push on the remote the branch is no longer ahead, so the old commits are not pushed back."""
-  s = fetch(repo)
+def sync(repo, fetch_first=True):
+  """Fetch (unless fetch_first is off: then the last fetched state is used), catch up if behind, then push if
+  ahead. Diverged branches stop at the (failing) pull; after a force push on the remote the branch is no longer
+  ahead, so the old commits are not pushed back."""
+  s = fetch(repo) if fetch_first else status(repo)
   if pos(s[4]) and not s[6]:
     s = catch_up(repo, s)
   if pos(s[3]) and not s[6]:

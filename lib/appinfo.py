@@ -1,4 +1,4 @@
-"""GitMonitor's modules; git-monitor.py is the program."""
+"""GitMonitor's name, version, platform and settings folder (used by git-monitor.py and the modules in lib/)."""
 import os
 
 APP = "GitMonitor"

@@ -1,8 +1,8 @@
 """Small GUI pieces of GitMonitor: tray/window icons, notification text, the main window class, the signal
 relay from the worker threads and the commit message box."""
-from gitmonitor import APP, WINDOWS
-from gitmonitor.qt import (QApplication, QColor, QEvent, QFont, QIcon, QMainWindow, QMessageBox, QObject, QPainter,
-                           QPixmap, QPlainTextEdit, Qt, QTimer, Signal)
+from appinfo import APP, WINDOWS
+from qt import (QApplication, QColor, QEvent, QFont, QIcon, QMainWindow, QMessageBox, QObject, QPainter,
+                QPixmap, QPlainTextEdit, Qt, QTimer, Signal)
 
 
 # Windows cuts the text of a tray notification off at 255 characters

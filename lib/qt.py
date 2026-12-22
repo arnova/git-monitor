@@ -1,6 +1,6 @@
 """Qt for GitMonitor: the Qt classes the modules use, from the first available QT binding of PySide6, PySide2,
 PyQt6 and PyQt5 (see qt_compat)."""
-from gitmonitor.qt_compat import QtCore, QtGui, QtWidgets
+from qt_compat import QtCore, QtGui, QtWidgets
 
 QBuffer, QByteArray, QEvent, QObject = QtCore.QBuffer, QtCore.QByteArray, QtCore.QEvent, QtCore.QObject
 QSize, Qt, QTimer, Signal = QtCore.QSize, QtCore.Qt, QtCore.QTimer, QtCore.Signal

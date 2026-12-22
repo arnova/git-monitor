@@ -4,7 +4,7 @@
 # (C) Copyright 2026 Arno van Amersfoort
 #
 # Written by        : Arno van Amersfoort
-# Dependencies      : gitmonitor (gitops, diffviewer, qt, qt_compat, startup, widgets), git
+# Dependencies      : lib/ (appinfo, diffviewer, gitops, qt, qt_compat, startup, widgets), git
 #                     pip: pyside6 (or pyside2/pyqt6/pyqt5), pyyaml
 # Python Version    : 3
 # License           : GNU GPL version 2 or later (see LICENSE)
@@ -24,18 +24,22 @@ if os.name == "nt":
 
 import yaml  # pip install pyyaml
 
-from gitmonitor import APP, CONFIG_DIR, VERSION, WINDOWS, gitops
-from gitmonitor.diffviewer import DiffWindow
-from gitmonitor.gitops import (NOTHING_TO_COMPARE, GitError, branches, catch_up, changed_files, committer,
-                               content_changed, diff_tool_args, discard_changes, fetch, find_repos, headline, is_repo,
-                               needs, num, open_diff, pos, pull, push, refresh, reset_upstream, run_parallel, setup_git,
-                               severity, step, switcher, sync)
-from gitmonitor.qt import (QAbstractItemView, QApplication, QCheckBox, QColor, QDialog, QDialogButtonBox, QFileDialog,
-                           QHBoxLayout, QLabel, QMenu, QMessageBox, QPalette, QPlainTextEdit, QPushButton, QSize,
-                           QSystemTrayIcon, QTimer, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
-from gitmonitor.startup import (APP_ID, AUTOSTART_SUPPORTED, autostart_enabled, register_app_id, relaunch,
-                                set_autostart)
-from gitmonitor.widgets import MessageEdit, Relay, Window, fit_lines, glyph
+# Library modules are in lib/
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+
+from appinfo import APP, CONFIG_DIR, VERSION, WINDOWS
+import gitops
+from diffviewer import DiffWindow
+from gitops import (NOTHING_TO_COMPARE, GitError, branches, catch_up, changed_files, committer,
+                    content_changed, diff_tool_args, discard_changes, fetch, find_repos, headline, is_repo,
+                    needs, num, open_diff, pos, pull, push, refresh, reset_upstream, run_parallel, setup_git,
+                    severity, step, switcher, sync)
+from qt import (QAbstractItemView, QApplication, QCheckBox, QColor, QDialog, QDialogButtonBox, QFileDialog,
+                QHBoxLayout, QLabel, QMenu, QMessageBox, QPalette, QPlainTextEdit, QPushButton, QSize,
+                QSystemTrayIcon, QTimer, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, Qt)
+from startup import (APP_ID, AUTOSTART_SUPPORTED, autostart_enabled, register_app_id, relaunch,
+                     set_autostart)
+from widgets import MessageEdit, Relay, Window, fit_lines, glyph
 
 SCRIPT = os.path.abspath(__file__)  # this program, for the relaunch and autostart
 CONFIG = os.path.join(CONFIG_DIR, "git-monitor.yaml")

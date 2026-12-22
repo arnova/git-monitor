@@ -2,11 +2,11 @@
 import difflib
 import re
 
-from gitmonitor import APP, WINDOWS
-from gitmonitor.gitops import changed_files, diff_rows, GitError, headline
-from gitmonitor.qt import (QColor, QFont, QFontDatabase, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPainter,
-                           QPlainTextEdit, QPushButton, QSplitter, QSyntaxHighlighter, Qt, QTextCharFormat, QTextCursor, QTextEdit,
-                           QTextFormat, QTextOption, QVBoxLayout, QWidget)
+from appinfo import APP, WINDOWS
+from gitops import changed_files, diff_rows, GitError, headline
+from qt import (QColor, QFont, QFontDatabase, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPainter,
+                QPlainTextEdit, QPushButton, QSplitter, QSyntaxHighlighter, Qt, QTextCharFormat, QTextCursor, QTextEdit,
+                QTextFormat, QTextOption, QVBoxLayout, QWidget)
 
 
 # Internal diff viewer, always in Meld's colors (whatever the system theme): white background, blue = lines

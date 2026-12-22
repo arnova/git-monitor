@@ -13,9 +13,9 @@ if os.name == "nt":
   import ctypes
   import winreg
 
-from gitmonitor import APP, CONFIG_DIR, VERSION, WINDOWS
-from gitmonitor.qt import QBuffer, QByteArray
-from gitmonitor.widgets import glyph
+from appinfo import APP, CONFIG_DIR, VERSION, WINDOWS
+from qt import QBuffer, QByteArray
+from widgets import glyph
 
 
 # Start at login. Windows: value in the per-user Run key of the registry (HKEY_CURRENT_USER).

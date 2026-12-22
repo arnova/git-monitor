@@ -10,7 +10,7 @@ changes, or have errors, and fetch, pull or switch branches in one go.
 
 - Python 3.10 or newer
 - git on the `PATH`
-- Python packages PySide6 (or PySide2) and PyYAML
+- Python packages PySide6 (or PySide2, PyQt6 or PyQt5: the first one found in that order is used) and PyYAML
 
 **Windows:**
 
@@ -33,6 +33,14 @@ system Python ("externally-managed-environment"). Either install the distributio
 
   ```
   sudo apt install python3-pyside2.qtwidgets python3-yaml
+  ```
+
+- PySide is preferred, but PyQt6 or PyQt5 also works when PySide isn't available (PyQt is GPL licensed,
+  PySide LGPL):
+
+  ```
+  sudo apt install python3-pyqt6 python3-yaml
+  sudo apt install python3-pyqt5 python3-yaml
   ```
 
 Or use a virtual environment:
@@ -296,3 +304,9 @@ selected: [...]     # ticked repos
 
 You can edit `root`, `depth`, the intervals, `notify`, `diff_viewer` and `diff_show_whitespace` by hand, but only while GitMonitor is closed, because it rewrites
 the file (comments are not kept).
+
+## License
+
+GitMonitor is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later
+version. See [LICENSE](LICENSE).

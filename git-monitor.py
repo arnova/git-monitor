@@ -4,11 +4,12 @@
 # (C) Copyright 2026 Arno van Amersfoort
 #
 # Written by        : Arno van Amersfoort
-# Dependencies      : gitmonitor (gitops, diffviewer, qt, startup, widgets), git
-#                     pip: pyside6 (or pyside2), pyyaml
+# Dependencies      : gitmonitor (gitops, diffviewer, qt, qt_compat, startup, widgets), git
+#                     pip: pyside6 (or pyside2/pyqt6/pyqt5), pyyaml
 # Python Version    : 3
+# License           : GNU GPL version 2 or later (see LICENSE)
 # Initial date      : December 4, 2026
-# Last Modified     : December 14, 2026
+# Last Modified     : December 22, 2026
 # NOTES             : Settings are stored in %APPDATA%\git-monitor.yaml (Windows) or
 #                     ~/.config/git-monitor.yaml (Linux)
 

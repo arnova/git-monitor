@@ -131,7 +131,7 @@ the IDE, autostart uses the IDE's selected interpreter.
 | Repo   | Path relative to the root folder |
 | Branch | Checked-out branch |
 | Ahead / Behind | Commits ahead of / behind the upstream branch (`-` = no upstream) |
-| Dirty  | `yes` when tracked files have uncommitted changes (untracked files are ignored) |
+| Dirty  | Number of tracked files with uncommitted changes, empty when there are none (untracked files are ignored) |
 | Status | While an action runs: what GitMonitor is doing to that repo (`refreshing...`, `fetching...`, `pulling...`, `pushing...`, `resetting...`, `discarding...`, `switching...`, then `done`). Otherwise the git operation left in progress in the repo, if any (`merge`, `rebase 2/5`, `cherry-pick`, `revert`, `bisect` or `am`, with `(conflicts)` when files are unmerged), followed by the first line of the last git error for that repo (e.g. `merge (conflicts): fatal: ...`); hover the row for the full error message |
 
 Row colors:

@@ -193,7 +193,7 @@ def main():
   check = lambda p: Qt.CheckState.Checked if p in selected else Qt.CheckState.Unchecked
   items = lambda: [tree.topLevelItem(i) for i in range(tree.topLevelItemCount())]
   keys = {1: lambda r: rel(r[0]).lower(), 2: lambda r: r[2].lower(),
-          3: lambda r: num(r[3]), 4: lambda r: num(r[4]), 5: lambda r: r[5], 6: lambda r: status(r).lower()}
+          3: lambda r: num(r[3]), 4: lambda r: num(r[4]), 5: lambda r: num(r[5]), 6: lambda r: status(r).lower()}
   # Status column: GitMonitor's own step while an action runs, else git's operation in progress and/or the error
   status = lambda r: active.get(r[0]) or ": ".join(t for t in (r[7], headline(r[6])) if t)
 

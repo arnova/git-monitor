@@ -170,7 +170,7 @@ def severity(r):
 def status(repo, err=""):
   """Row for repo; err = error of the git command run just before, shown along with any status error.
   The last field is the git operation in progress (merge, rebase, ...), with "(conflicts)" for unmerged files."""
-  branch, ahead, behind, dirty, conflicts = "?", "-", "-", "", False
+  branch, ahead, behind, dirty, conflicts = "?", "-", "-", "", False  # dirty = number of changed files, "" = none
   op = git_state(repo=repo)
   try:
     out = git(repo, "status", "--porcelain=v2", "--branch", "--untracked-files=no")  # untracked files don't count
@@ -183,7 +183,7 @@ def status(repo, err=""):
       a, b = l.split()[2:]
       ahead, behind = a[1:], b[1:]
     elif not l.startswith("#"):  # changed tracked file (staged, unstaged, renamed, conflict)
-      dirty = "yes"
+      dirty = str(int(dirty or 0) + 1)
       conflicts = conflicts or l.startswith("u ")
   if conflicts:
     op = f"{op} (conflicts)" if op else "conflicts"

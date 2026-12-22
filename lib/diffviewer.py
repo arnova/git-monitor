@@ -208,6 +208,7 @@ class DiffWindow(QWidget):
     self.files = []
     self.chunks = []  # first row of each change, for Previous/Next change
     self.chunk = -1
+    self.added = self.removed = 0  # lines of the selected file, for the counts label
     self.setWindowTitle(f"{APP} - Diff - {name}")
     self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     self.setStyleSheet(DIFF_STYLE)
@@ -243,6 +244,13 @@ class DiffWindow(QWidget):
     buttons = QHBoxLayout()
     buttons.addWidget(QLabel(repo))
     buttons.addStretch()
+    self.counts = QLabel()
+    self.counts.setStyleSheet("QLabel { background-color: #e8f0fe; color: #000000; border: 1px solid #a8c0e8; "
+                              "border-radius: 4px; padding: 2px 8px; }")
+    self.counts.setToolTip("The selected change, and the lines added (+) and removed (−) in this file;\n"
+                           "a replaced line counts as one of each")
+    buttons.addWidget(self.counts)
+    buttons.addSpacing(12)
     for b in (self.prev_btn, self.next_btn, ws_btn, refresh_btn):
       buttons.addWidget(b)
     names = QHBoxLayout()
@@ -321,6 +329,8 @@ class DiffWindow(QWidget):
     self.note.setText(note)
     self.note.setVisible(bool(note))
     chunks, inline_left, inline_right = [], [], []
+    self.added = sum(1 for kind, ln, lt, rn, rt in rows if kind != "same" and rn is not None)
+    self.removed = sum(1 for kind, ln, lt, rn, rt in rows if kind != "same" and ln is not None)
     for i, (kind, ln, lt, rn, rt) in enumerate(rows):
       if kind == "same":
         continue
@@ -351,3 +361,7 @@ class DiffWindow(QWidget):
       self.left.verticalScrollBar().setValue(max(0, self.chunks[n] - visible // 3))
     self.prev_btn.setEnabled(self.chunk > 0)
     self.next_btn.setEnabled(self.chunk < len(self.chunks) - 1)
+    n = len(self.chunks)
+    self.counts.setText(f"Change {self.chunk + 1} of {n}, <b style='color:#1a7f1a'>+{self.added}</b> "
+                        f"<b style='color:#c02020'>−{self.removed}</b> lines" if n else "")
+    self.counts.setVisible(bool(n))

@@ -13,6 +13,7 @@ from qt import (QColor, QFont, QFontDatabase, QHBoxLayout, QLabel, QListWidget, 
 # replaced (darker blue = the characters that differ), green = lines added or removed
 DIFF_COLORS = {"change": "#bdddff", "insert": "#d0ffa3"}
 DIFF_INLINE = "#8ac2ff"
+DIFF_MAP_COLORS = {"change": "#8ac2ff", "insert": "#9fdc5a"}  # stronger than DIFF_COLORS: the map bars are thin
 DIFF_STYLE = ("QPlainTextEdit, QListWidget { background-color: #ffffff; color: #000000; "
               "selection-background-color: #0078d7; selection-color: #ffffff; }")
 DIFF_WHITESPACE = "#b0b0b0"  # color of the space/tab markers (Show whitespace)
@@ -27,6 +28,56 @@ class Gutter(QWidget):
 
   def paintEvent(self, e):
     self.pane.paint_gutter(e)
+
+
+class DiffMap(QWidget):
+  """Overview strip next to the diff panes: every change as a bar at its place in the whole file, and the part
+  that is visible as a rectangle. Clicking or dragging scrolls there (both panes follow)."""
+  def __init__(self, pane):
+    super().__init__()
+    self.pane = pane
+    self.chunks, self.total = [], 0
+    self.setFixedWidth(14)
+    self.setCursor(Qt.CursorShape.PointingHandCursor)
+    self.setToolTip("Overview of the changes: click to scroll there")
+    bar = pane.verticalScrollBar()
+    bar.valueChanged.connect(self.update)
+    bar.rangeChanged.connect(self.update)
+
+  def set_chunks(self, chunks, total):
+    """chunks = [(first row, last row, kind)], total = number of rows."""
+    self.chunks, self.total = chunks, total
+    self.update()
+
+  def paintEvent(self, e):
+    p = QPainter(self)
+    p.fillRect(self.rect(), QColor("#f0f0f0"))
+    h, w = self.height(), self.width()
+    if self.total:
+      for first, last, kind in self.chunks:
+        top, bottom = int(first * h / self.total), int((last + 1) * h / self.total)
+        p.fillRect(1, top, w - 2, max(2, bottom - top), QColor(DIFF_MAP_COLORS[kind]))  # at least 2 px: stays visible
+      bar = self.pane.verticalScrollBar()
+      rows = max(1, bar.maximum() + bar.pageStep())  # QPlainTextEdit scrolls per line
+      top, height = int(bar.value() * h / rows), max(4, int(bar.pageStep() * h / rows))
+      p.setPen(QColor("#606060"))
+      p.setBrush(QColor(0, 0, 0, 30))
+      p.drawRect(0, top, w - 1, min(height, h - top) - 1)
+    p.end()
+
+  def scroll_to(self, e):
+    y = e.position().y() if hasattr(e, "position") else e.y()  # Qt6 / Qt5
+    bar = self.pane.verticalScrollBar()
+    rows = bar.maximum() + bar.pageStep()
+    bar.setValue(int(y * rows / max(1, self.height()) - bar.pageStep() / 2))
+
+  def mousePressEvent(self, e):
+    if e.button() == Qt.MouseButton.LeftButton:
+      self.scroll_to(e)
+
+  def mouseMoveEvent(self, e):
+    if e.buttons() & Qt.MouseButton.LeftButton:
+      self.scroll_to(e)
 
 
 class WhitespaceHighlighter(QSyntaxHighlighter):
@@ -166,6 +217,7 @@ class DiffWindow(QWidget):
     self.file_list = QListWidget()
     self.file_list.currentRowChanged.connect(self.show_file)
     self.left, self.right = DiffPane(font), DiffPane(font)
+    self.map = DiffMap(self.left)
     for a, b in ((self.left, self.right), (self.right, self.left)):  # scroll both sides together
       a.verticalScrollBar().valueChanged.connect(b.verticalScrollBar().setValue)
       a.horizontalScrollBar().valueChanged.connect(b.horizontalScrollBar().setValue)
@@ -204,7 +256,11 @@ class DiffWindow(QWidget):
     side_layout.setContentsMargins(0, 0, 0, 0)
     side_layout.addLayout(names)
     side_layout.addWidget(self.note)
-    side_layout.addWidget(panes, 1)
+    panes_row = QHBoxLayout()
+    panes_row.setSpacing(2)
+    panes_row.addWidget(panes, 1)
+    panes_row.addWidget(self.map)
+    side_layout.addLayout(panes_row, 1)
     split = QSplitter()
     split.addWidget(self.file_list)
     split.addWidget(side)
@@ -278,6 +334,7 @@ class DiffWindow(QWidget):
         inline_right += [(i, s, e) for s, e in rb]
     self.left.show_rows([r[2] for r in rows], [r[1] for r in rows], chunks, inline_left)
     self.right.show_rows([r[4] for r in rows], [r[3] for r in rows], chunks, inline_right)
+    self.map.set_chunks(chunks, len(rows))
     self.chunks = [c[0] for c in chunks]
     self.chunk = -1
     self.go_chunk(0)

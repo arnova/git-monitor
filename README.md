@@ -167,6 +167,8 @@ Select several rows with Ctrl+click or Shift+click, then right-click for:
   built-in diff viewer: the changed files on the left (untracked files are not shown), the selected
   file side by side (last commit | working tree) with line numbers, in Meld's colors: blue for
   changed lines (darker blue for the characters that differ), green for added or removed lines.
+  A strip to the right of the panes gives an overview of all changes in the file, with the visible
+  part as a rectangle; click or drag in it to scroll there.
   **Previous change** / **Next change** (Alt+Up / Alt+Down) jump between changes, **Show whitespace**
   (Ctrl+W) shows spaces as dots and tabs as arrows (on by default; `diff_show_whitespace: false` in
   the settings turns it off at the start), **Refresh** (F5) reads them again. The built-in viewer is read-only. With `diff_viewer: external` in the settings,

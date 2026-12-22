@@ -652,13 +652,19 @@ def main():
         keep_errors=True)
 
   def apply_scan(res):
+    nonlocal fitted
     for p in set(rows) - set(res[0]):
       del rows[p]
-    for p in set(res[0]) - set(rows):
+    added = set(res[0]) - set(rows)
+    for p in added:
       rows[p] = blank(p)
     repos[:] = res[0]
     save()
     show()
+    if added:  # grow the window so the new repos fit: to their names now, to their status once it is in
+      fitted = False  # apply_rows() of the refresh below fits again (hidden in the tray: show_window() does)
+      if win.isVisible():
+        fit_window(grow_only=True)
     if repos:
       run(refresh, repos)  # local status for the new list
 
